@@ -38,8 +38,10 @@ same command. Before a sweep the runner makes one 1-token call, so a bad key or 
 - `hlab/middleware/`: the seven factors (`factors.py`) and the registry that turns a config into a stack.
 - `hlab/sandbox/`: one throwaway container per run. No network, CPU, memory and pid limits, in-container
   timeouts, and host-side output caps.
-- `hlab/tasks/`: `smoke.toml` (5 trivial tasks) and `core.toml` (15 tasks built so the factors have something
-  to bite on). Each task has `setup`, `check` (exit 0 = success) and a reference `solution`.
+- `hlab/tasks/`: `smoke.toml` (5 trivial tasks), `core.toml` (15 tasks) and `hard.toml` (11 long-horizon tasks:
+  huge outputs, long specs with partial visible tests, many-part audits, chained failures). Capable open models
+  solve about 14/15 of `core` at baseline, which leaves almost nothing for the analysis, so the pilot uses
+  `hard`. Each task has `setup`, `check` (exit 0 = success) and a reference `solution`.
 - `hlab/skills/`: the skill library factor G discloses.
 - `hlab/design.py`, `hlab/analysis.py`, `hlab/report.py`: experiment design, effect estimation, effect cards.
 

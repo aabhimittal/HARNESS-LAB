@@ -37,6 +37,7 @@ def test_null_model_fails(task, tmp_path):
 
 
 CORE = load_tasks("core")
+HARD = load_tasks("hard")
 
 
 def _parallel(fn, items):
@@ -48,6 +49,14 @@ def test_core_suite_is_solvable_and_not_vacuous(tmp_path):
     assert len({t["id"] for t in TASKS + CORE}) == len(TASKS + CORE) == 20
     oracle = _parallel(lambda t: run_one(t, "oracle", 0, tmp_path / "o"), CORE)
     null = _parallel(lambda t: run_one(t, "null", 0, tmp_path / "n"), CORE)
+    assert [r["run_id"] for r in oracle if not r["success"]] == []
+    assert [r["run_id"] for r in null if r["success"]] == []
+
+
+def test_hard_suite_is_solvable_and_not_vacuous(tmp_path):
+    assert len({t["id"] for t in TASKS + CORE + HARD}) == len(TASKS + CORE + HARD)
+    oracle = _parallel(lambda t: run_one(t, "oracle", 0, tmp_path / "o"), HARD)
+    null = _parallel(lambda t: run_one(t, "null", 0, tmp_path / "n"), HARD)
     assert [r["run_id"] for r in oracle if not r["success"]] == []
     assert [r["run_id"] for r in null if r["success"]] == []
 
@@ -66,7 +75,7 @@ def test_every_design_config_runs_end_to_end_resumes_and_reports(tmp_path, capsy
 
 
 def test_every_task_declares_outputs():
-    assert all(t.get("outputs") and all(p.startswith("/work/") for p in t["outputs"]) for t in TASKS + CORE)
+    assert all(t.get("outputs") and all(p.startswith("/work/") for p in t["outputs"]) for t in TASKS + CORE + HARD)
 
 
 TAMPER = {  # task id -> commands that fake a pass by rigging what an in-place check would trust
