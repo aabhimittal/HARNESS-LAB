@@ -96,8 +96,11 @@ def run_one(task, model_name, seed, out_dir, config=BASELINE, image=DEFAULT_IMAG
                 raise RuntimeError(f"setup failed for {task['id']}: {out}")
         try:
             result = run_agent(make_model(model_name, task), sb, task["instruction"], trace, build(config), max_steps)
-        except Exception as e:  # an API/infra error is a failed run, not a crashed experiment
-            result = {"outcome": f"error: {type(e).__name__}: {e}", "steps": None, "usage": {}, "final": ""}
+        except Exception as e:  # API/infra error: not an outcome of the config, so no run_end; a rerun retries it
+            err = f"error: {type(e).__name__}: {e}"
+            trace("run_error", error=err)
+            return {"run_id": run_id, "success": False, "outcome": err, "wall_s": round(time.monotonic() - t0, 2),
+                    "error": True, "trace": str(path)}
         rc, out, copied = grade(task, sb, image)
         trace("check", exit_code=rc, output=out, outputs_copied=copied)
         summary = {"run_id": run_id, "success": rc == 0, "wall_s": round(time.monotonic() - t0, 2), **result}
@@ -118,11 +121,16 @@ def main(argv=None):
     p.add_argument("-j", "--workers", type=int, default=1)
     a = p.parse_args(argv)
     configs = fractional_factorial() if a.design else [parse_config(c) for c in a.config or []] or [BASELINE]
+    if a.model not in ("oracle", "null"):  # fail before 100s of containers on a bad key or empty credit balance
+        AnthropicModel(a.model, max_tokens=1).step("", [{"role": "user", "content": "hi"}], [])
     jobs = [(t, c, s) for s in range(a.seeds) for c in configs for t in load_tasks(a.tasks)]
     with ThreadPoolExecutor(a.workers) as pool:  # docker calls are subprocesses, so threads run them in parallel
         results = list(pool.map(lambda j: run_one(j[0], a.model, j[2], a.out, j[1], a.image, a.max_steps), jobs))
     for r in results:
-        print(f"{'PASS' if r['success'] else 'FAIL'}  {r['run_id']:<46} {r['outcome'][:20]:<20} {r['wall_s']:>7}s")
+        mark = "ERROR" if r.get("error") else "PASS" if r["success"] else "FAIL"
+        print(f"{mark:<5}  {r['run_id']:<46} {r['outcome'][:20]:<20} {r['wall_s']:>7}s")
+    if any(r.get("error") for r in results):
+        raise SystemExit("some runs hit API/infra errors; rerun the same command to retry only those")
     print(f"{sum(r['success'] for r in results)}/{len(results)} passed; traces in {a.out}/")
 
 
