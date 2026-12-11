@@ -73,6 +73,19 @@ def test_A_compaction_levels_differ_and_restart_fresh():
         assert len(after["messages"]) == 1  # a fresh conversation, not an edited one
 
 
+def test_A_compaction_triggers_on_reported_tokens_when_chars_undercount():
+    """Dense data tokenizes far below 4 chars/token; the API's own count must be able to trigger compaction."""
+    class Reports(Recorder):
+        def step(self, system, messages, tools):
+            s = super().step(system, messages, tools)
+            return Step(s.content, s.stop_reason, {"input_tokens": 70_000})
+    model = Reports(tool("bash", command="cat sales.csv"), tool("bash", command="x"), text("done"))
+    events = []
+    run_agent(model, FakeSandbox("1,2\n" * 10), "p", lambda e, **kw: events.append(e), [Compaction("query")])
+    assert events.count("compact") >= 1  # tiny char count, but 70k reported tokens > 60k threshold
+    assert events.count("compact") < 3   # restart resets the count, so it doesn't re-fire every step
+
+
 def test_A_compaction_carries_earlier_progress():
     c = Compaction("query", threshold=10, keep_chars=100, recent=1)
     steps = [tool("bash", command="step one"), tool("bash", command="step two"), tool("bash", command="x")]
@@ -152,9 +165,9 @@ def test_G_progressive_disclosure():
 
 def test_every_factor_changes_the_first_request_or_the_loop():
     """Guard for future factors: flipping any one factor from the baseline changes the transcript."""
-    # Enough output (3 x 100k chars, the tool cap) to pass the default compaction threshold, because both
+    # Enough output (9 x 30k chars, the tool cap) to pass the default compaction threshold, because both
     # levels of A are compaction strategies and only differ once compaction fires.
-    steps = lambda: [tool("bash", command=f"cat big{i}") for i in range(3)] + [text("done")]
+    steps = lambda: [tool("bash", command=f"cat big{i}") for i in range(9)] + [text("done")]
     base, *_ = go(build({}), *steps(), output="calc " * 30_000)
     for f in FACTORS:
         flipped, *_ = go(build({f: 1}), *steps(), output="calc " * 30_000)

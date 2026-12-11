@@ -97,6 +97,13 @@ trace store (JSONL per run) ─▶ analysis (statsmodels mixed model) ─▶ eff
   OpenAI-compatible endpoint (NVIDIA NIM by default), translating the Anthropic-format history on each call. A
   harness effect measured on one model need not transfer to another (a factor × model interaction), so such runs
   validate the pipeline, task difficulty and costs; claims about Claude need M3/M4 on Claude (M5 tests transfer).
+- **Compaction measures context with the API's own token count** (the larger of that and chars/4). chars/4
+  undercounted dense data by ~2.5x, so in the first hard-suite scout compaction never fired even at 137k tokens.
+- **Tool output cap is 30k chars, not 100k.** At 100k a single dense result (~68k tokens) exceeded the 60k
+  compaction threshold by itself: compaction re-fired every step (thrash), which would have made A x B an
+  artefact of the cap. With 30k, compaction fires only when context accumulates, as in real long sessions.
+- **The pilot uses `hard.toml`.** Capable open models pass ~14/15 `core` tasks at baseline (ceiling); on
+  `hard` they pass ~45-60%, and runs are long enough for offload and compaction to fire.
 - **Power:** with τ (SD of a factor's effect across tasks) = 0.2, 40 tasks × 3 seeds detects about 8 pts at
   p0 = 0.5. At equal cost more tasks beat more seeds (80×1 < 40×2), because τ only shrinks with tasks.
 

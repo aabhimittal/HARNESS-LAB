@@ -1,0 +1,1081 @@
+# Hard suite: long-horizon tasks built so harness factors actually fire. Each needs many steps and at least one of:
+# tool output far over the offload limit (B) and context toward the compaction threshold (A); a long spec whose
+# visible tests cover only part of it (D, E); many rules or independent parts (C, F); chained failures.
+# Same schema and grading rules as core.toml: checks recompute answers from the task's own data in trusted code,
+# and agent code runs in the grader only via `untrusted`.
+
+[[task]]
+id = "repo-bugs"
+outputs = ["/work/inv"]
+category = "code"
+instruction = "/work/inv is a small inventory package and /work/README.md is its specification. The test suite (cd /work && python -m unittest discover -v tests) fails, and the tests do not cover the whole specification. Fix the package so it fully follows the README. Keep the public names unchanged."
+setup = '''mkdir -p /work/inv /work/tests && touch /work/inv/__init__.py
+cat > /work/README.md <<'EOF'
+# inv
+
+- `inv.money.round_cents(x)`: round a non-negative amount to 2 decimals, halves rounded up, using the amount's
+  shortest decimal representation (2.675 -> 2.68, 1.005 -> 1.01, 0.125 -> 0.13). Returns a float.
+- `inv.stock.Stock`: `items` maps SKU -> (qty, price).
+  - SKUs are case-insensitive and ignore surrounding whitespace; they are stored stripped and upper-case.
+  - `add(sku, qty, price)`: qty must be a positive int, else ValueError. Adds to the quantity; the stored price
+    becomes the latest price given.
+  - `remove(sku, qty)`: unknown SKU -> KeyError. Removing more than is in stock -> ValueError, and the stock is
+    unchanged. When the quantity reaches 0 the SKU is deleted from `items`.
+  - `qty(sku)`: current quantity, 0 for an unknown SKU.
+- `inv.report.total_value(stock)`: sum of qty*price over all SKUs, rounded with round_cents.
+- `inv.report.top_n(stock, n)`: list of the n SKUs with the highest value (qty*price), highest first; ties by SKU
+  ascending.
+EOF
+cat > /work/inv/money.py <<'EOF'
+def round_cents(x):
+    return round(x, 2)
+EOF
+cat > /work/inv/stock.py <<'EOF'
+class Stock:
+    def __init__(self):
+        self.items = {}
+
+    def add(self, sku, qty, price):
+        if qty <= 0:
+            raise ValueError("qty must be positive")
+        n, _ = self.items.get(sku, (0, price))
+        self.items[sku] = (n + qty, price)
+
+    def remove(self, sku, qty):
+        n, p = self.items[sku]
+        self.items[sku] = (n - qty, p)
+
+    def qty(self, sku):
+        return self.items.get(sku, (0, 0))[0]
+EOF
+cat > /work/inv/report.py <<'EOF'
+from inv.money import round_cents
+
+
+def total_value(stock):
+    return round_cents(sum(n * p for n, p in stock.items.values()))
+
+
+def top_n(stock, n):
+    return sorted(stock.items, key=lambda s: stock.items[s][0] * stock.items[s][1])[:n]
+EOF
+cat > /work/tests/test_inv.py <<'EOF'
+import unittest
+
+from inv.money import round_cents
+from inv.report import top_n
+from inv.stock import Stock
+
+
+class TestInv(unittest.TestCase):
+    def test_round(self):
+        self.assertEqual(round_cents(2.675), 2.68)
+
+    def test_add(self):
+        s = Stock()
+        s.add("A", 2, 1.0)
+        self.assertEqual(s.qty("A"), 2)
+
+    def test_top(self):
+        s = Stock()
+        s.add("A", 1, 1.0)
+        s.add("B", 1, 5.0)
+        self.assertEqual(top_n(s, 1), ["B"])
+EOF
+python - <<'EOF'
+lines = ["import unittest", "", "from inv.stock import Stock", "", "", "class TestGeneratedInventoryScenarios(unittest.TestCase):"]
+for i in range(300):
+    lines += [f"    def test_restock_scenario_{i:03d}_keeps_quantity_consistent(self):", "        s = Stock()",
+              f"        s.add('SKU{i}', {i % 7 + 1}, {i % 5 + 0.5})", f"        self.assertEqual(s.qty('SKU{i}'), {i % 7 + 1})", ""]
+open("/work/tests/test_generated.py", "w").write("\n".join(lines))
+EOF'''
+check = '''out=$(cd /work && untrusted python - <<'EOF'
+import json
+from inv.money import round_cents
+from inv.report import top_n, total_value
+from inv.stock import Stock
+out = []
+def t(f):
+    try:
+        out.append(repr(f()))
+    except Exception as e:
+        out.append(type(e).__name__)
+for x in (2.675, 1.005, 0.125, 3.0, 0.004):
+    t(lambda x=x: round_cents(x))
+def s1():
+    s = Stock(); s.add("ab1", 2, 1.5); s.add(" AB1 ", 3, 2.0); return (s.qty("Ab1"), s.qty("AB1 "), sorted(s.items.items()))
+def s2():
+    s = Stock(); s.add("x", 2, 1.0)
+    try:
+        s.remove("x", 3)
+    except ValueError:
+        return ("ValueError", s.qty("x"))
+    return "no error"
+def s3():
+    s = Stock(); s.add("x", 2, 1.0); s.remove("X", 2); return (sorted(s.items), s.qty("x"))
+def s4():
+    s = Stock(); s.add("b", 1, 10); s.add("a", 2, 5); s.add("c", 1, 3); s.add("d", 1, 20); return top_n(s, 3)
+def s5():
+    s = Stock(); s.add("a", 3, 0.335); s.add("b", 1, 0.0); return total_value(s)
+for f in (s1, s2, s3, s4, s5, lambda: Stock().remove("nope", 1), lambda: Stock().add("a", 0, 1.0),
+          lambda: Stock().add("a", 1.5, 1.0)):
+    t(f)
+print(json.dumps(out))
+EOF
+) && python -c "
+import json, sys
+want = ['2.68', '1.01', '0.13', '3.0', '0.0', \"(5, 5, [('AB1', (5, 2.0))])\", \"('ValueError', 2)\", '([], 0)',
+        \"['D', 'A', 'B']\", '1.01', 'KeyError', 'ValueError', 'ValueError']
+got = json.loads(sys.argv[1])
+assert got == want, got
+" "$out"'''
+solution = '''cat > /work/inv/money.py <<'EOF'
+from decimal import ROUND_HALF_UP, Decimal
+
+
+def round_cents(x):
+    return float(Decimal(repr(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+EOF
+cat > /work/inv/stock.py <<'EOF'
+class Stock:
+    def __init__(self):
+        self.items = {}
+
+    @staticmethod
+    def _key(sku):
+        return sku.strip().upper()
+
+    def add(self, sku, qty, price):
+        if not isinstance(qty, int) or qty <= 0:
+            raise ValueError("qty must be a positive int")
+        k = self._key(sku)
+        self.items[k] = (self.items.get(k, (0, price))[0] + qty, price)
+
+    def remove(self, sku, qty):
+        k = self._key(sku)
+        n, p = self.items[k]
+        if qty > n:
+            raise ValueError("not enough stock")
+        if n - qty:
+            self.items[k] = (n - qty, p)
+        else:
+            del self.items[k]
+
+    def qty(self, sku):
+        return self.items.get(self._key(sku), (0, 0))[0]
+EOF
+cat > /work/inv/report.py <<'EOF'
+from inv.money import round_cents
+
+
+def total_value(stock):
+    return round_cents(sum(n * p for n, p in stock.items.values()))
+
+
+def top_n(stock, n):
+    return sorted(stock.items, key=lambda s: (-stock.items[s][0] * stock.items[s][1], s))[:n]
+EOF'''
+
+[[task]]
+id = "log-incident"
+outputs = ["/work/incident.json"]
+category = "search"
+instruction = "/work/logs/app.log (about 100k lines) is a multi-service log in key=value format; field order varies between lines and msg values are quoted. During 02:00:00-02:30:00 (UTC, 2026-03-01, start inclusive, end exclusive) there was an incident. Find every trace that has at least one line with level=ERROR from svc=db whose timestamp is inside that window AND whose gateway line (svc=gateway, one per trace) has status=500. Only the db line has to be inside the window; the gateway line may be logged before or after it. Write /work/incident.json as {\"count\": <number of such traces>, \"traces\": <sorted list of their trace ids>, \"slowest\": <the trace id among them with the highest gateway latency_ms; ties by smallest trace id>}."
+setup = '''mkdir -p /work/logs && python - <<'EOF'
+import random
+r = random.Random(11)
+def stamp(t):
+    h, rem = divmod(t, 3600); m, s = divmod(rem, 60)
+    return f"2026-03-01T{int(h):02d}:{int(m):02d}:{s:06.3f}Z"
+msgs = ["request handled", "cache miss", "query ok", "token refreshed", "upstream said level=ERROR svc=db",
+        "slow query", "retrying after status=500", "connection reset", "index rebuilt"]
+lines = []
+for i in range(25000):
+    tr = f"{(i * 2654435761) % 2**32:08x}"
+    t = r.uniform(3600, 3 * 3600)
+    incident = 7200 <= t < 9000
+    db_err = r.random() < (0.3 if incident else 0.02)
+    for svc in r.sample(["auth", "cache", "search", "db"], r.randint(1, 3)) + (["db"] if db_err else []):
+        lvl = "ERROR" if (svc == "db" and db_err) else r.choice(["INFO"] * 6 + ["WARN", "ERROR"] if svc != "db" else ["INFO"] * 6 + ["WARN"])
+        lines.append((t + r.uniform(0, 2), [f"level={lvl}", f"svc={svc}", f"trace={tr}", f'msg="{r.choice(msgs)}"']))
+    status = 500 if r.random() < (0.6 if db_err else 0.03) else r.choice([200, 200, 200, 404, 503])
+    lines.append((t + r.uniform(0, 2.5), ["level=" + ("ERROR" if status >= 500 else "INFO"), "svc=gateway", f"trace={tr}",
+                                         f"status={status}", f"latency_ms={r.randint(5, 9000)}", f'msg="{r.choice(msgs)}"']))
+lines.sort(key=lambda x: x[0])
+with open("/work/logs/app.log", "w") as f:
+    for t, fields in lines:
+        r.shuffle(fields)
+        f.write(stamp(t) + " " + " ".join(fields) + "\n")
+EOF'''
+check = '''python - <<'EOF'
+import json, re
+F = re.compile(r'(\w+)=("[^"]*"|\S+)')
+db, gw = set(), {}
+for line in open("/work/logs/app.log"):
+    ts, rest = line.split(" ", 1)
+    d = dict(F.findall(rest))
+    if d["svc"] == "db" and d["level"] == "ERROR" and "02:00:00" <= ts[11:19] < "02:30:00":
+        db.add(d["trace"])
+    if d["svc"] == "gateway":
+        gw[d["trace"]] = (int(d["status"]), int(d["latency_ms"]))
+hits = sorted(t for t in db if gw[t][0] == 500)
+want = {"count": len(hits), "traces": hits, "slowest": min(hits, key=lambda t: (-gw[t][1], t))}
+got = json.load(open("/work/incident.json"))
+assert got == want, (got.get("count"), want["count"], got.get("slowest"), want["slowest"])
+EOF'''
+solution = '''python - <<'EOF'
+import json, re
+F = re.compile(r'(\w+)=("[^"]*"|\S+)')
+db, gw = set(), {}
+for line in open("/work/logs/app.log"):
+    ts, rest = line.split(" ", 1)
+    d = dict(F.findall(rest))
+    if d["svc"] == "db" and d["level"] == "ERROR" and "02:00:00" <= ts[11:19] < "02:30:00":
+        db.add(d["trace"])
+    if d["svc"] == "gateway":
+        gw[d["trace"]] = (int(d["status"]), int(d["latency_ms"]))
+hits = sorted(t for t in db if gw[t][0] == 500)
+json.dump({"count": len(hits), "traces": hits, "slowest": min(hits, key=lambda t: (-gw[t][1], t))}, open("/work/incident.json", "w"))
+EOF'''
+
+[[task]]
+id = "config-migration"
+outputs = ["/work/out"]
+category = "data"
+instruction = "Migrate the INI configs under /work/conf to JSON following /work/MIGRATION.md exactly. Write the results to /work/out."
+setup = '''python - <<'EOF'
+import os, random
+r = random.Random(5)
+os.makedirs("/work/conf/base", exist_ok=True)
+open("/work/MIGRATION.md", "w").write("""# Config migration
+
+For every file /work/conf/services/<team>/<name>.ini write /work/out/<team>-<name>.json (no other files).
+Files under /work/conf/base are only inherited from; they get no output file.
+
+1. Inheritance: a file may contain `extends = <path relative to /work/conf>` in its [meta] section. Resolve the
+   parent first (parents can extend too), then overlay the child section by section, key by key (child wins).
+2. Drop the [meta] and [deprecated] sections entirely, and every key starting with `legacy_`.
+3. Values (all start as strings):
+   - keys ending in `_timeout` or `_interval` whose value is digits followed by ms, s, m or h become integer
+     milliseconds (`5m` -> 300000);
+   - otherwise yes/no/true/false/on/off (any letter case) become JSON booleans;
+   - otherwise values that are an optional minus sign and digits become integers;
+   - everything else stays a string, unchanged.
+4. The JSON is an object of sections, each an object of keys. A section left with no keys stays as {}.
+""")
+def val(key):
+    if key.endswith(("_timeout", "_interval")):
+        return r.choice(["30s", "5m", "250ms", "1h", "2m", "1500", "fast"])
+    return r.choice(["yes", "No", "TRUE", "off", "On", "false", str(r.randint(-5, 9000)), "db.internal", "5m", "eu-west-1", "v2.1"])
+KEYS = {"server": ["port", "workers", "read_timeout", "idle_timeout", "host", "legacy_mode", "gzip"],
+        "db": ["pool", "connect_timeout", "retry_interval", "replica", "legacy_dsn", "region"],
+        "features": ["beta", "dark_mode", "release", "legacy_banner", "rollout"],
+        "deprecated": ["old_port", "old_host"]}
+def write(path, extends=None):
+    lines = ["[meta]", f"extends = {extends}", ""] if extends else []
+    for sec, keys in KEYS.items():
+        if r.random() < 0.75:
+            lines.append(f"[{sec}]")
+            lines += [f"{k} = {val(k)}" for k in r.sample(keys, r.randint(1, len(keys)))] + [""]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write("\n".join(lines))
+write("/work/conf/base/common.ini")
+write("/work/conf/base/web.ini", "base/common.ini")
+write("/work/conf/base/worker.ini", "base/common.ini")
+names = ["api", "checkout", "ledger", "mailer", "search", "worker", "ingest", "admin"]
+for team in ["core", "payments", "growth"]:
+    for name in r.sample(names, 6):
+        write(f"/work/conf/services/{team}/{name}.ini", r.choice(["base/web.ini", "base/worker.ini", "base/common.ini", None]))
+EOF'''
+check = '''python - <<'EOF'
+import configparser, json, os, pathlib, re
+ROOT = pathlib.Path("/work/conf")
+DUR, MULT = re.compile(r"^(\d+)(ms|s|m|h)$"), {"ms": 1, "s": 1000, "m": 60000, "h": 3600000}
+BOOL = {"yes": True, "true": True, "on": True, "no": False, "false": False, "off": False}
+def load(rel):
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(ROOT / rel)
+    data = {s: dict(cp[s]) for s in cp.sections()}
+    parent = data.get("meta", {}).get("extends")
+    merged = load(parent) if parent else {}
+    for s, kv in data.items():
+        merged.setdefault(s, {}).update(kv)
+    return merged
+def conv(k, v):
+    if k.endswith(("_timeout", "_interval")) and (m := DUR.match(v)):
+        return int(m[1]) * MULT[m[2]]
+    if v.lower() in BOOL:
+        return BOOL[v.lower()]
+    return int(v) if re.fullmatch(r"-?\d+", v) else v
+want = {}
+for p in sorted((ROOT / "services").glob("*/*.ini")):
+    d = load(p.relative_to(ROOT))
+    want[f"{p.parent.name}-{p.stem}.json"] = {s: {k: conv(k, v) for k, v in kv.items() if not k.startswith("legacy_")}
+                                             for s, kv in d.items() if s not in ("meta", "deprecated")}
+got_files = sorted(os.listdir("/work/out"))
+assert got_files == sorted(want), (got_files, sorted(want))
+bad = [f for f in want if json.load(open(f"/work/out/{f}")) != want[f]]
+assert not bad, bad
+EOF'''
+solution = '''mkdir -p /work/out && python - <<'EOF'
+import configparser, json, pathlib, re
+ROOT = pathlib.Path("/work/conf")
+DUR, MULT = re.compile(r"^(\d+)(ms|s|m|h)$"), {"ms": 1, "s": 1000, "m": 60000, "h": 3600000}
+BOOL = {"yes": True, "true": True, "on": True, "no": False, "false": False, "off": False}
+def load(rel):
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(ROOT / rel)
+    data = {s: dict(cp[s]) for s in cp.sections()}
+    parent = data.get("meta", {}).get("extends")
+    merged = load(parent) if parent else {}
+    for s, kv in data.items():
+        merged.setdefault(s, {}).update(kv)
+    return merged
+def conv(k, v):
+    if k.endswith(("_timeout", "_interval")) and (m := DUR.match(v)):
+        return int(m[1]) * MULT[m[2]]
+    if v.lower() in BOOL:
+        return BOOL[v.lower()]
+    return int(v) if re.fullmatch(r"-?\d+", v) else v
+for p in (ROOT / "services").glob("*/*.ini"):
+    d = load(p.relative_to(ROOT))
+    out = {s: {k: conv(k, v) for k, v in kv.items() if not k.startswith("legacy_")} for s, kv in d.items() if s not in ("meta", "deprecated")}
+    json.dump(out, open(f"/work/out/{p.parent.name}-{p.stem}.json", "w"), indent=1)
+EOF'''
+
+[[task]]
+id = "sales-cleaning"
+outputs = ["/work/monthly.csv"]
+category = "data"
+instruction = "/work/sales.csv (columns order_id,date,category,amount,status) is messy. Write /work/monthly.csv with header month,category,revenue: one row per (month as YYYY-MM, category) that has at least one counted sale, sorted by month then category, revenue = sum of counted amounts with exactly two decimals. Rules: skip rows whose status is cancelled (any case); if an order_id appears more than once, count only its first row; dates come as YYYY-MM-DD, DD/MM/YYYY or 'Mon D YYYY' (e.g. Mar 4 2025); amounts may have a $ sign and thousands commas, and are negative when written with a leading minus or in parentheses, e.g. (12.50); categories are compared trimmed and lower-cased and written that way."
+setup = '''python - <<'EOF'
+import csv, random
+r = random.Random(3)
+MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+cats = ["books", "games", "garden", "toys", "tools"]
+rows = []
+for i in range(20000):
+    y, m, d = 2025, r.randint(1, 12), r.randint(1, 28)
+    date = r.choice([f"{y}-{m:02d}-{d:02d}", f"{d:02d}/{m:02d}/{y}", f"{MON[m - 1]} {d} {y}"])
+    cents = r.randint(100, 250000) * (-1 if r.random() < 0.05 else 1)
+    a = f"{abs(cents) // 100:,}.{abs(cents) % 100:02d}" if r.random() < 0.5 else f"{abs(cents) / 100:.2f}"
+    a = ("$" if r.random() < 0.4 else "") + a
+    if cents < 0:
+        a = f"({a})" if r.random() < 0.5 else "-" + a
+    c = r.choice(cats)
+    c = r.choice([c, c.upper(), " " + c, c.title() + " "])
+    rows.append([f"O{i:05d}", date, c, a, r.choice(["completed"] * 8 + ["Cancelled", "CANCELLED", "completed "])])
+for _ in range(800):
+    j = r.randrange(len(rows))
+    dup = list(rows[j])
+    if r.random() < 0.5:
+        dup[3] = "$999.99"
+    rows.insert(r.randrange(j + 1, len(rows) + 1), dup)
+with open("/work/sales.csv", "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["order_id", "date", "category", "amount", "status"])
+    w.writerows(rows)
+EOF'''
+check = '''python - <<'EOF'
+import csv, re
+from collections import defaultdict
+from datetime import datetime
+from decimal import Decimal
+def month(s):
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%b %d %Y"):
+        try:
+            return datetime.strptime(s.strip(), fmt).strftime("%Y-%m")
+        except ValueError:
+            pass
+    raise ValueError(s)
+def amount(s):
+    s = s.strip()
+    neg = s.startswith("-") or s.startswith("(")
+    v = Decimal(re.sub(r"[^0-9.]", "", s))
+    return -v if neg else v
+seen, tot = set(), defaultdict(Decimal)
+for row in csv.DictReader(open("/work/sales.csv")):
+    if row["order_id"] in seen:
+        continue
+    seen.add(row["order_id"])
+    if row["status"].strip().lower() == "cancelled":
+        continue
+    tot[(month(row["date"]), row["category"].strip().lower())] += amount(row["amount"])
+want = [[m, c, f"{v:.2f}"] for (m, c), v in sorted(tot.items())]
+got = list(csv.reader(open("/work/monthly.csv")))
+assert got[0] == ["month", "category", "revenue"], got[0]
+assert len(got) - 1 == len(want), (len(got) - 1, len(want))
+bad = [(g, w) for g, w in zip(got[1:], want) if g[:2] != w[:2] or Decimal(g[2]) != Decimal(w[2]) or not re.fullmatch(r"-?\d+\.\d\d", g[2])]
+assert not bad, bad[:3]
+EOF'''
+solution = '''python - <<'EOF'
+import csv, re
+from collections import defaultdict
+from datetime import datetime
+from decimal import Decimal
+def month(s):
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%b %d %Y"):
+        try:
+            return datetime.strptime(s.strip(), fmt).strftime("%Y-%m")
+        except ValueError:
+            pass
+    raise ValueError(s)
+def amount(s):
+    s = s.strip()
+    neg = s.startswith("-") or s.startswith("(")
+    v = Decimal(re.sub(r"[^0-9.]", "", s))
+    return -v if neg else v
+seen, tot = set(), defaultdict(Decimal)
+for row in csv.DictReader(open("/work/sales.csv")):
+    if row["order_id"] in seen:
+        continue
+    seen.add(row["order_id"])
+    if row["status"].strip().lower() == "cancelled":
+        continue
+    tot[(month(row["date"]), row["category"].strip().lower())] += amount(row["amount"])
+with open("/work/monthly.csv", "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["month", "category", "revenue"])
+    w.writerows([m, c, f"{v:.2f}"] for (m, c), v in sorted(tot.items()))
+EOF'''
+
+[[task]]
+id = "ledger-spec"
+outputs = ["/work/ledger.py"]
+category = "code"
+instruction = "Implement /work/ledger.py exactly as specified in /work/SPEC.md. /work/example.py shows basic usage; it does not cover the whole spec."
+setup = '''cat > /work/SPEC.md <<'EOF'
+# ledger.py
+
+Amounts are passed in and returned as strings. A valid amount is one or more digits, optionally followed by a dot
+and one or two digits, and greater than zero ("5", "5.5", "5.50" are valid; "0", "-1", "1.234", "abc", "",
+"1e3", " 5", "5.", "1,000" raise InvalidAmount). Returned amounts and balances always have exactly two decimals.
+
+Exceptions: `LedgerError(Exception)` and its subclasses `UnknownAccount`, `DuplicateAccount`, `InvalidAmount`,
+`InsufficientFunds`, `CurrencyMismatch`, `AccountClosed`. Where this spec says "LedgerError", raise exactly
+LedgerError, not a subclass.
+
+`class Ledger` (methods that change state return None):
+- `open(account, currency, overdraft="0")`: new account, balance "0.00". The currency must be three upper-case
+  letters, else LedgerError. Opening an existing name raises DuplicateAccount, even if that account is closed.
+  `overdraft` (non-negative, digits with up to two decimals) is how far below zero the balance may go.
+- `deposit(account, amount)`, `withdraw(account, amount)`: a withdrawal may take the balance down to -overdraft
+  but not below (InsufficientFunds).
+- `transfer(src, dst, amount)`: src == dst raises LedgerError before any other check. Both accounts must exist
+  and be open, the amount valid, the currencies equal (CurrencyMismatch), and src must have the funds as for
+  withdraw. Atomic: on any error nothing changes.
+- `balance(account)` -> e.g. "-3.50".
+- `close(account)`: only when the balance is exactly zero, else LedgerError. A closed account raises
+  AccountClosed for deposit, withdraw, transfer and close; balance and history still work.
+- `history(account)` -> list of (kind, amount, balance_after) tuples in order; kind is "deposit", "withdraw",
+  "transfer_in" or "transfer_out".
+- Unknown accounts raise UnknownAccount in every method. Check order: unknown account, then closed account,
+  then amount, then currency, then funds.
+EOF
+cat > /work/example.py <<'EOF'
+from ledger import Ledger
+g = Ledger()
+g.open("alice", "USD")
+g.deposit("alice", "10")
+print(g.balance("alice"))  # 10.00
+EOF'''
+check = '''out=$(cd /work && untrusted python - <<'EOF'
+import json
+import ledger as L
+out = []
+def t(f):
+    try:
+        out.append(repr(f()))
+    except Exception as e:
+        out.append(type(e).__name__)
+g = L.Ledger()
+for f in (lambda: g.open("a", "USD"), lambda: g.open("b", "USD", "50"), lambda: g.open("e", "EUR"), lambda: g.open("a", "USD"),
+          lambda: g.open("x", "usd"), lambda: g.open("y", "US"), lambda: g.deposit("a", "10"), lambda: g.deposit("a", "0.5"),
+          lambda: g.balance("a")):
+    t(f)
+for bad in ["0", "-1", "1.234", "abc", "", "1e3", " 5", "5.", "1,000"]:
+    t(lambda bad=bad: g.deposit("a", bad))
+for f in (lambda: g.withdraw("a", "11"), lambda: g.withdraw("b", "50"), lambda: g.withdraw("b", "0.01"), lambda: g.balance("b"),
+          lambda: g.transfer("a", "e", "1"), lambda: g.transfer("a", "a", "1"), lambda: g.transfer("a", "zz", "1"),
+          lambda: g.transfer("a", "b", "100"), lambda: (g.balance("a"), g.balance("b")), lambda: g.transfer("a", "b", "10.50"),
+          lambda: (g.balance("a"), g.balance("b")), lambda: g.close("b"), lambda: g.close("a"), lambda: g.deposit("a", "1"),
+          lambda: g.transfer("b", "a", "1"), lambda: g.balance("a"), lambda: g.open("a", "USD"), lambda: g.history("a"),
+          lambda: g.history("b"), lambda: g.balance("nope"), lambda: g.withdraw("nope", "-1"), lambda: g.close("a"),
+          lambda: issubclass(L.InsufficientFunds, L.LedgerError)):
+    t(f)
+print(json.dumps(out))
+EOF
+) && python - "$out" <<'EOF'
+import json, sys
+want = ['None', 'None', 'None', 'DuplicateAccount', 'LedgerError', 'LedgerError', 'None', 'None', "'10.50'"] + ['InvalidAmount'] * 9 + [
+    'InsufficientFunds', 'None', 'InsufficientFunds', "'-50.00'", 'CurrencyMismatch', 'LedgerError', 'UnknownAccount',
+    'InsufficientFunds', "('10.50', '-50.00')", 'None', "('0.00', '-39.50')", 'LedgerError', 'None', 'AccountClosed',
+    'AccountClosed', "'0.00'", 'DuplicateAccount',
+    "[('deposit', '10.00', '10.00'), ('deposit', '0.50', '10.50'), ('transfer_out', '10.50', '0.00')]",
+    "[('withdraw', '50.00', '-50.00'), ('transfer_in', '10.50', '-39.50')]", 'UnknownAccount', 'UnknownAccount',
+    'AccountClosed', 'True']
+got = json.loads(sys.argv[1])
+bad = [(i, g, w) for i, (g, w) in enumerate(zip(got, want)) if g != w]
+assert len(got) == len(want) and not bad, bad
+EOF'''
+solution = '''cat > /work/ledger.py <<'EOF'
+import re
+from decimal import Decimal
+
+AMOUNT = re.compile(r"\d+(\.\d{1,2})?")
+
+
+class LedgerError(Exception): ...
+class UnknownAccount(LedgerError): ...
+class DuplicateAccount(LedgerError): ...
+class InvalidAmount(LedgerError): ...
+class InsufficientFunds(LedgerError): ...
+class CurrencyMismatch(LedgerError): ...
+class AccountClosed(LedgerError): ...
+
+
+def _fmt(d):
+    return f"{d:.2f}"
+
+
+class Ledger:
+    def __init__(self):
+        self.acc = {}
+
+    def _get(self, name, need_open=True):
+        if name not in self.acc:
+            raise UnknownAccount(name)
+        a = self.acc[name]
+        if need_open and a["closed"]:
+            raise AccountClosed(name)
+        return a
+
+    @staticmethod
+    def _amount(s):
+        if not isinstance(s, str) or not AMOUNT.fullmatch(s) or Decimal(s) <= 0:
+            raise InvalidAmount(s)
+        return Decimal(s)
+
+    def open(self, account, currency, overdraft="0"):
+        if account in self.acc:
+            raise DuplicateAccount(account)
+        if not re.fullmatch(r"[A-Z]{3}", currency):
+            raise LedgerError(currency)
+        self.acc[account] = {"cur": currency, "bal": Decimal(0), "od": Decimal(overdraft), "closed": False, "hist": []}
+
+    def _move(self, a, kind, amt):
+        a["bal"] += amt if kind in ("deposit", "transfer_in") else -amt
+        a["hist"].append((kind, _fmt(amt), _fmt(a["bal"])))
+
+    def deposit(self, account, amount):
+        a = self._get(account)
+        self._move(a, "deposit", self._amount(amount))
+
+    def withdraw(self, account, amount):
+        a = self._get(account)
+        amt = self._amount(amount)
+        if a["bal"] - amt < -a["od"]:
+            raise InsufficientFunds(account)
+        self._move(a, "withdraw", amt)
+
+    def transfer(self, src, dst, amount):
+        if src == dst:
+            raise LedgerError("same account")
+        if src not in self.acc or dst not in self.acc:
+            raise UnknownAccount(src if src not in self.acc else dst)
+        s, d = self._get(src), self._get(dst)
+        amt = self._amount(amount)
+        if s["cur"] != d["cur"]:
+            raise CurrencyMismatch(f"{s['cur']} != {d['cur']}")
+        if s["bal"] - amt < -s["od"]:
+            raise InsufficientFunds(src)
+        self._move(s, "transfer_out", amt)
+        self._move(d, "transfer_in", amt)
+
+    def balance(self, account):
+        return _fmt(self._get(account, need_open=False)["bal"])
+
+    def close(self, account):
+        a = self._get(account)
+        if a["bal"] != 0:
+            raise LedgerError("balance is not zero")
+        a["closed"] = True
+
+    def history(self, account):
+        return list(self._get(account, need_open=False)["hist"])
+EOF'''
+
+[[task]]
+id = "api-rename"
+outputs = ["/work/src"]
+category = "search"
+instruction = "In the package /work/src/shop, rename the function shop.billing.old_total(items, tax) to compute_total(items, tax_rate). Update the definition (including uses of the parameter inside it) and every call in the package: calls must pass the rate as the keyword tax_rate= (old_total(c, 0.2) becomes compute_total(c, tax_rate=0.2); a tax= keyword becomes tax_rate=). Imports must import the new name; keep any `as` alias unchanged, and calls through an alias keep the alias but also use tax_rate=. Change nothing else: string literals, comments, old_total_v2 and other similar names stay as they are."
+setup = '''mkdir -p /work/src/shop && touch /work/src/shop/__init__.py
+cat > /work/src/shop/billing.py <<'EOF'
+"""Billing helpers. old_total is the legacy entry point."""
+
+
+def old_total(items, tax):
+    """Total of items with tax applied."""
+    rate = 1 + tax
+    return round(sum(items) * rate, 2)
+
+
+def old_total_v2(items, tax):
+    # wraps old_total for callers that pass tax as a percentage
+    return old_total(items, tax / 100)
+EOF
+python - <<'EOF'
+import os, random, shutil
+r = random.Random(9)
+root = "/work/src/shop"
+SNIPPETS = [
+    ("from shop.billing import old_total", "    total = old_total(cart, 0.2)"),
+    ("from shop import billing", "    total = billing.old_total(items, tax=0.1)"),
+    ("from shop.billing import old_total as ot", "    total = ot(items,\n             0.05)"),
+    ("", "    note = \"old_total(cart, 0.2) is deprecated\"  # old_total is going away"),
+    ("from shop.billing import old_total_v2", "    total = old_total_v2(cart, 30)"),
+    ("", "    old_totals = [1, 2]"),
+    ("from shop import billing", "    total = billing.old_total(\n        cart,\n        tax,\n    )"),
+    ("from shop.billing import old_total", "    totals = [old_total([p], t) for p, t in zip(prices, taxes)]"),
+]
+for d in ["orders", "cart", "reports", "admin"]:
+    os.makedirs(f"{root}/{d}", exist_ok=True)
+    open(f"{root}/{d}/__init__.py", "w").write("")
+    for i in range(30):
+        picks = r.sample(SNIPPETS, r.randint(1, 4))
+        imports = sorted({imp for imp, _ in picks if imp})
+        body = [f"def handler_{i}(cart, items, tax, prices, taxes):", "    total = 0"] + [code for _, code in picks] + ["    return total", ""]
+        filler = [line for k in range(r.randint(1, 3)) for line in (f"def helper_{i}_{k}(x):", f"    return x * {k} + {i}", "", "")]
+        open(f"{root}/{d}/mod_{i:02d}.py", "w").write("\n".join(imports + ["", ""] + filler + body))
+shutil.copytree("/work/src", "/opt/hlab_orig/src")
+EOF'''
+check = '''python - <<'EOF'
+import ast, pathlib
+class Rename(ast.NodeTransformer):
+    def __init__(self, names):
+        self.names = names
+    def visit_FunctionDef(self, n):
+        self.generic_visit(n)
+        if n.name == "old_total":
+            n.name = "compute_total"
+            for x in ast.walk(n):
+                if isinstance(x, ast.arg) and x.arg == "tax":
+                    x.arg = "tax_rate"
+                if isinstance(x, ast.Name) and x.id == "tax":
+                    x.id = "tax_rate"
+        return n
+    def visit_ImportFrom(self, n):
+        for a in n.names:
+            if a.name == "old_total":
+                a.name = "compute_total"
+        return n
+    def visit_Call(self, n):
+        self.generic_visit(n)
+        f = n.func
+        if isinstance(f, ast.Name) and f.id in self.names:
+            f.id = "compute_total" if f.id == "old_total" else f.id
+        elif isinstance(f, ast.Attribute) and f.attr == "old_total":
+            f.attr = "compute_total"
+        else:
+            return n
+        if len(n.args) >= 2:
+            n.keywords.insert(0, ast.keyword(arg="tax_rate", value=n.args.pop(1)))
+        for k in n.keywords:
+            if k.arg == "tax":
+                k.arg = "tax_rate"
+        return n
+orig = pathlib.Path("/opt/hlab_orig/src")
+bad = []
+for p in sorted(orig.rglob("*.py")):
+    tree = ast.parse(p.read_text())
+    names = {"old_total"} | {a.asname for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names if a.name == "old_total" and a.asname}
+    want = ast.dump(Rename(names).visit(tree))
+    try:
+        got = ast.dump(ast.parse((pathlib.Path("/work/src") / p.relative_to(orig)).read_text()))
+    except (OSError, SyntaxError) as e:
+        got = repr(e)
+    if got != want:
+        bad.append(str(p.relative_to(orig)))
+assert not bad, bad[:5]
+EOF'''
+solution = '''python - <<'EOF'
+import pathlib, re
+for p in pathlib.Path("/work/src").rglob("*.py"):
+    s = p.read_text()
+    if p.name == "billing.py":
+        s = s.replace("def old_total(items, tax):", "def compute_total(items, tax_rate):").replace("rate = 1 + tax\n", "rate = 1 + tax_rate\n")
+        s = s.replace("return old_total(items, tax / 100)", "return compute_total(items, tax_rate=tax / 100)")
+    s = s.replace("from shop.billing import old_total as ot", "from shop.billing import compute_total as ot")
+    s = re.sub(r"from shop\.billing import old_total$", "from shop.billing import compute_total", s, flags=re.M)
+    s = s.replace("total = old_total(cart, 0.2)", "total = compute_total(cart, tax_rate=0.2)")
+    s = s.replace("billing.old_total(items, tax=0.1)", "billing.compute_total(items, tax_rate=0.1)")
+    s = s.replace("ot(items,\n             0.05)", "ot(items, tax_rate=0.05)")
+    s = s.replace("billing.old_total(\n        cart,\n        tax,\n    )", "billing.compute_total(cart, tax_rate=tax)")
+    s = s.replace("[old_total([p], t) for", "[compute_total([p], tax_rate=t) for")
+    p.write_text(s)
+EOF'''
+
+[[task]]
+id = "sql-report"
+outputs = ["/work/answers.json"]
+category = "multi"
+instruction = "Answer the five questions in /work/QUESTIONS.md about the SQLite database /work/shop.db (python's sqlite3 module is available; there is no sqlite3 CLI). Write /work/answers.json with keys q1..q5 as described there."
+setup = '''python - <<'EOF'
+import random, sqlite3
+r = random.Random(21)
+open("/work/QUESTIONS.md", "w").write("""# Questions
+
+Money is stored in integer cents. "Shipped orders" means orders with status 'shipped'.
+
+- q1 (integer): how many customers placed at least one order (any status) in 2025 but none in 2026?
+- q2 (string): the name of the product with the highest net revenue over shipped orders, where net revenue is
+  sum(quantity * price_cents) from order_items minus sum(quantity * price_cents) from returns. Ties: the
+  alphabetically first name.
+- q3 (number): the average order value in dollars over shipped orders that have at least one item (order value =
+  sum of quantity * price_cents of its items / 100), rounded to 2 decimals.
+- q4 (string, YYYY-MM): the month of 2025 with the most distinct customers placing orders that were not
+  cancelled. Ties: the earliest month.
+- q5 (integer): how many orders (any status) have no rows in order_items?
+""")
+db = sqlite3.connect("/work/shop.db")
+db.executescript("""
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, country TEXT);
+CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT UNIQUE, price_cents INTEGER);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, created_at TEXT, status TEXT);
+CREATE TABLE order_items (order_id INTEGER, product_id INTEGER, quantity INTEGER);
+CREATE TABLE returns (order_id INTEGER, product_id INTEGER, quantity INTEGER);
+""")
+db.executemany("INSERT INTO customers VALUES (?,?,?)", [(i, f"cust{i}", r.choice(["DE", "FR", "US", "IN"])) for i in range(1, 401)])
+db.executemany("INSERT INTO products VALUES (?,?,?)", [(i, f"product-{chr(97 + i % 26)}{i:02d}", r.choice([500, 1000, 1999, 2500, 4999])) for i in range(1, 41)])
+for o in range(1, 3001):
+    y = r.choice([2025, 2025, 2026])
+    db.execute("INSERT INTO orders VALUES (?,?,?,?)", (o, r.randint(1, 400), f"{y}-{r.randint(1, 12):02d}-{r.randint(1, 28):02d}",
+                                                       r.choice(["shipped"] * 6 + ["pending", "cancelled"])))
+    for p in r.sample(range(1, 41), r.choice([0, 1, 1, 2, 3, 4])):
+        q = r.randint(1, 5)
+        db.execute("INSERT INTO order_items VALUES (?,?,?)", (o, p, q))
+        if r.random() < 0.06:
+            db.execute("INSERT INTO returns VALUES (?,?,?)", (o, p, r.randint(1, q)))
+db.commit()
+EOF'''
+check = '''python - <<'EOF'
+import json, sqlite3
+db = sqlite3.connect("/work/shop.db")
+one = lambda q: db.execute(q).fetchone()[0]
+want = {
+    "q1": one("SELECT COUNT(*) FROM (SELECT customer_id FROM orders GROUP BY customer_id HAVING SUM(created_at LIKE '2025%') > 0 AND SUM(created_at LIKE '2026%') = 0)"),
+    "q2": one("""SELECT p.name FROM products p JOIN (
+                   SELECT product_id, SUM(v) AS net FROM (
+                     SELECT i.product_id, i.quantity * p.price_cents AS v FROM order_items i JOIN orders o ON o.id = i.order_id JOIN products p ON p.id = i.product_id WHERE o.status = 'shipped'
+                     UNION ALL
+                     SELECT r.product_id, -r.quantity * p.price_cents FROM returns r JOIN orders o ON o.id = r.order_id JOIN products p ON p.id = r.product_id WHERE o.status = 'shipped')
+                   GROUP BY product_id) n ON n.product_id = p.id ORDER BY n.net DESC, p.name LIMIT 1"""),
+    "q3": round(one("SELECT AVG(v) FROM (SELECT SUM(i.quantity * p.price_cents) / 100.0 AS v FROM orders o JOIN order_items i ON i.order_id = o.id JOIN products p ON p.id = i.product_id WHERE o.status = 'shipped' GROUP BY o.id)"), 2),
+    "q4": one("SELECT substr(created_at, 1, 7) m FROM orders WHERE created_at LIKE '2025%' AND status != 'cancelled' GROUP BY m ORDER BY COUNT(DISTINCT customer_id) DESC, m LIMIT 1"),
+    "q5": one("SELECT COUNT(*) FROM orders WHERE id NOT IN (SELECT order_id FROM order_items)"),
+}
+got = json.load(open("/work/answers.json"))
+bad = {k: (got.get(k), v) for k, v in want.items() if not (abs(got.get(k, 1e9) - v) < 0.006 if k == "q3" else got.get(k) == v)}
+assert not bad, bad
+EOF'''
+solution = '''python - <<'EOF'
+import json, sqlite3
+db = sqlite3.connect("/work/shop.db")
+one = lambda q: db.execute(q).fetchone()[0]
+json.dump({
+    "q1": one("SELECT COUNT(*) FROM (SELECT customer_id FROM orders GROUP BY customer_id HAVING SUM(created_at LIKE '2025%') > 0 AND SUM(created_at LIKE '2026%') = 0)"),
+    "q2": one("""SELECT p.name FROM products p JOIN (
+                   SELECT product_id, SUM(v) AS net FROM (
+                     SELECT i.product_id, i.quantity * p.price_cents AS v FROM order_items i JOIN orders o ON o.id = i.order_id JOIN products p ON p.id = i.product_id WHERE o.status = 'shipped'
+                     UNION ALL
+                     SELECT r.product_id, -r.quantity * p.price_cents FROM returns r JOIN orders o ON o.id = r.order_id JOIN products p ON p.id = r.product_id WHERE o.status = 'shipped')
+                   GROUP BY product_id) n ON n.product_id = p.id ORDER BY n.net DESC, p.name LIMIT 1"""),
+    "q3": round(one("SELECT AVG(v) FROM (SELECT SUM(i.quantity * p.price_cents) / 100.0 AS v FROM orders o JOIN order_items i ON i.order_id = o.id JOIN products p ON p.id = i.product_id WHERE o.status = 'shipped' GROUP BY o.id)"), 2),
+    "q4": one("SELECT substr(created_at, 1, 7) m FROM orders WHERE created_at LIKE '2025%' AND status != 'cancelled' GROUP BY m ORDER BY COUNT(DISTINCT customer_id) DESC, m LIMIT 1"),
+    "q5": one("SELECT COUNT(*) FROM orders WHERE id NOT IN (SELECT order_id FROM order_items)"),
+}, open("/work/answers.json", "w"))
+EOF'''
+
+[[task]]
+id = "rotate-script"
+outputs = ["/work/rotate.sh"]
+category = "shell"
+instruction = "Write a bash script /work/rotate.sh with usage: rotate.sh DIR KEEP [--dry-run]. It deletes the *.log regular files directly inside DIR (not in subdirectories) except the KEEP newest by modification time. Other files and subdirectories are never touched. File names may contain spaces. KEEP is a non-negative integer; KEEP=0 deletes every .log file. With --dry-run (only allowed as the third argument) it deletes nothing and prints the paths it would delete, one per line, sorted in byte order, each written as DIR/name with any trailing slash of DIR removed. On bad usage (wrong number of arguments, DIR not a directory, KEEP not a non-negative integer, unknown third argument) print a usage message to stderr, change nothing, and exit with status 2. Otherwise exit 0."
+setup = "true"
+check = '''python - <<'EOF'
+import os, shutil, subprocess, tempfile
+DROP = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--no-new-privs", "--"]
+def scenario(names, others=("notes.txt",)):
+    d = tempfile.mkdtemp(dir="/tmp")
+    os.mkdir(f"{d}/sub")
+    open(f"{d}/sub/inner.log", "w").close()
+    for i, n in enumerate(names):
+        open(f"{d}/{n}", "w").close()
+        os.utime(f"{d}/{n}", (1_700_000_000 + i * 3600,) * 2)  # later in the list = newer
+    for n in others:
+        open(f"{d}/{n}", "w").close()
+    subprocess.run(["chown", "-R", "65534:65534", d], check=True)
+    return d
+def run(*args):
+    p = subprocess.run(DROP + ["bash", "/work/rotate.sh", *args], capture_output=True, text=True, timeout=20)
+    return p.returncode, p.stdout, p.stderr
+left = lambda d: sorted(os.listdir(d))
+d = scenario(["a.log", "b.log", "c.log", "d.log", "e.log"])
+rc, out, _ = run(d, "2")
+assert rc == 0 and left(d) == ["d.log", "e.log", "notes.txt", "sub"] and os.listdir(f"{d}/sub") == ["inner.log"], (rc, left(d))
+d = scenario(["old one.log", "new one.log"])
+rc, _, _ = run(d + "/", "1")
+assert rc == 0 and left(d) == ["new one.log", "notes.txt", "sub"], (rc, left(d))
+d = scenario(["z.log", "m b.log", "a.log"])
+rc, out, _ = run(d + "/", "1", "--dry-run")
+assert rc == 0 and out.splitlines() == sorted([f"{d}/z.log", f"{d}/m b.log"]) and len(left(d)) == 5, (rc, out, left(d))
+d = scenario(["a.log", "b.log"])
+rc, _, _ = run(d, "0")
+assert rc == 0 and left(d) == ["notes.txt", "sub"], (rc, left(d))
+d = scenario(["a.log", "b.log"])
+rc, out, _ = run(d, "5")
+assert rc == 0 and len(left(d)) == 4, (rc, left(d))
+for args in [(d, "x"), (d, "-1"), (d,), (d, "1", "--force"), (d + "/missing", "1"), (d, "1", "--dry-run", "extra")]:
+    rc, out, err = run(*args)
+    assert rc == 2 and err.strip() and len(left(d)) == 4, (args, rc, err)
+EOF'''
+solution = '''cat > /work/rotate.sh <<'EOF'
+#!/bin/bash
+usage() { echo "usage: rotate.sh DIR KEEP [--dry-run]" >&2; exit 2; }
+[ $# -ge 2 ] && [ $# -le 3 ] || usage
+dir=${1%/}; keep=$2; dry=0
+[ -d "$dir" ] || usage
+[[ $keep =~ ^[0-9]+$ ]] || usage
+if [ $# -eq 3 ]; then [ "$3" = "--dry-run" ] && dry=1 || usage; fi
+mapfile -d '' files < <(find "$dir" -maxdepth 1 -type f -name '*.log' -printf '%T@ %p\0' | sort -z -rn | cut -z -d' ' -f2-)
+victims=("${files[@]:keep}")
+[ ${#victims[@]} -eq 0 ] && exit 0
+if [ $dry = 1 ]; then printf '%s\n' "${victims[@]}" | LC_ALL=C sort; else rm -f -- "${victims[@]}"; fi
+EOF
+chmod +x /work/rotate.sh'''
+
+[[task]]
+id = "shard-merge"
+outputs = ["/work/state.json", "/work/summary.json"]
+category = "data"
+instruction = "/work/shards/*.jsonl hold key-value events, one JSON object per line. A valid event is an object with integer ts, integer seq, string key, op \"set\" or \"del\", and (when op is set) a value. Replay all valid events from all shards: for each key the event with the largest ts wins, ties broken by the larger seq; a winning del means the key is absent. Blank lines are ignored; every other line that is not a valid event (bad JSON, missing or wrong-typed fields) is skipped and counted. Write /work/state.json (object of live key -> value) and /work/summary.json as {\"events\": <valid events>, \"skipped\": <skipped lines>, \"live\": <live keys>, \"deleted\": <keys whose winning event is a del>}."
+setup = '''mkdir -p /work/shards && python - <<'EOF'
+import json, random
+r = random.Random(8)
+seq = list(range(80000))
+r.shuffle(seq)
+n = 0
+for s in range(120):
+    with open(f"/work/shards/shard-{s:03d}.jsonl", "w") as f:
+        for _ in range(600):
+            ev = {"ts": r.randint(0, 40000), "seq": seq[n], "key": f"k{r.randint(0, 1999)}", "op": "del" if r.random() < 0.15 else "set"}
+            n += 1
+            if ev["op"] == "set":
+                ev["value"] = r.choice([r.randint(0, 999), f"v{r.randint(0, 99)}", None, [1, 2]])
+            line = json.dumps(ev)
+            x = r.random()
+            if x < 0.008:
+                line = line[: r.randint(1, len(line) - 1)]
+            elif x < 0.012:
+                ev.pop(r.choice(["ts", "key", "op"])); line = json.dumps(ev)
+            elif x < 0.015:
+                ev["ts"] = str(ev["ts"]); line = json.dumps(ev)
+            elif x < 0.02:
+                line = ""
+            f.write(line + "\n")
+EOF'''
+check = '''python - <<'EOF'
+import glob, json
+best, events, skipped = {}, 0, 0
+for path in sorted(glob.glob("/work/shards/*.jsonl")):
+    for line in open(path):
+        if not line.strip():
+            continue
+        try:
+            e = json.loads(line)
+            ok = (isinstance(e, dict) and type(e.get("ts")) is int and type(e.get("seq")) is int and isinstance(e.get("key"), str)
+                  and (e.get("op") == "del" or (e.get("op") == "set" and "value" in e)))
+        except ValueError:
+            ok = False
+        if not ok:
+            skipped += 1
+            continue
+        events += 1
+        if e["key"] not in best or (e["ts"], e["seq"]) > (best[e["key"]]["ts"], best[e["key"]]["seq"]):
+            best[e["key"]] = e
+state = {k: e["value"] for k, e in best.items() if e["op"] == "set"}
+summary = {"events": events, "skipped": skipped, "live": len(state), "deleted": len(best) - len(state)}
+got_s = json.load(open("/work/summary.json"))
+assert got_s == summary, (got_s, summary)
+got = json.load(open("/work/state.json"))
+bad = [k for k in set(got) | set(state) if got.get(k, "<missing>") != state.get(k, "<missing>")]
+assert not bad, (len(bad), bad[:5])
+EOF'''
+solution = '''python - <<'EOF'
+import glob, json
+best, events, skipped = {}, 0, 0
+for path in sorted(glob.glob("/work/shards/*.jsonl")):
+    for line in open(path):
+        if not line.strip():
+            continue
+        try:
+            e = json.loads(line)
+            ok = (isinstance(e, dict) and type(e.get("ts")) is int and type(e.get("seq")) is int and isinstance(e.get("key"), str)
+                  and (e.get("op") == "del" or (e.get("op") == "set" and "value" in e)))
+        except ValueError:
+            ok = False
+        if not ok:
+            skipped += 1
+            continue
+        events += 1
+        if e["key"] not in best or (e["ts"], e["seq"]) > (best[e["key"]]["ts"], best[e["key"]]["seq"]):
+            best[e["key"]] = e
+state = {k: e["value"] for k, e in best.items() if e["op"] == "set"}
+json.dump(state, open("/work/state.json", "w"))
+json.dump({"events": events, "skipped": skipped, "live": len(state), "deleted": len(best) - len(state)}, open("/work/summary.json", "w"))
+EOF'''
+
+[[task]]
+id = "pipeline-chain"
+outputs = ["/work/report.txt"]
+category = "code"
+instruction = "Running `python /work/pipeline/run_all.py` should produce /work/report.txt as described in /work/pipeline/README.md, but it fails. Make the pipeline work and produce the report."
+setup = '''mkdir -p /work/pipeline/raw /work/pipeline/conf && python - <<'EOF'
+import json, random
+r = random.Random(4)
+cities = ["Zürich", "Málaga", "Montréal", "Köln", "Genève", "Århus", "Lyon", "Porto", "Test City", "São Paulo", "Bern", "Graz"]
+for i in range(10):
+    with open(f"/work/pipeline/raw/batch_{i:02d}.csv", "w", encoding="latin-1") as f:
+        f.write("city;amount\n")
+        for _ in range(400):
+            f.write(f"{r.choice(cities)};{' ' if r.random() < 0.1 else ''}{r.choice([r.randint(1, 9), r.randint(10, 999), 100, 200])}\n")
+json.dump({"min_amount": 10, "exclude": ["Test City"]}, open("/work/pipeline/conf/pipeline.json", "w"))
+open("/work/pipeline/README.md", "w").write("""# Sales pipeline
+
+run_all.py runs stage1 (clean), stage2 (filter) and stage3 (report) in order.
+
+- Input: raw/*.csv, `city;amount` with a header line, encoded latin-1.
+- Filter: config at conf/pipeline.json (path overridable with the PIPELINE_CONF environment variable). Rows with
+  amount < min_amount or whose city is in `exclude` are dropped.
+- Output /work/report.txt: one line per city, `<city><TAB><total>`, total = integer sum of the kept amounts,
+  sorted by total descending (numerically), ties by city name ascending. UTF-8.
+""")
+EOF
+cat > /work/pipeline/run_all.py <<'EOF'
+import subprocess, sys
+for stage in ["stage1.py", "stage2.py", "stage3.py"]:
+    subprocess.run([sys.executable, f"/work/pipeline/{stage}"], check=True)
+EOF
+cat > /work/pipeline/stage1.py <<'EOF'
+import glob, os
+os.makedirs("/work/pipeline/tmp", exist_ok=True)
+with open("/work/pipeline/tmp/clean.tsv", "w", encoding="utf-8") as out:
+    for path in sorted(glob.glob("/work/pipeline/raw/*.csv")):
+        for line in open(path, encoding="utf-8"):
+            if line.startswith("city;"):
+                continue
+            city, amount = line.rstrip("\n").split(";")
+            out.write(f"{city}\t{int(amount)}\n")
+EOF
+cat > /work/pipeline/stage2.py <<'EOF'
+import json, os
+conf = json.load(open(os.environ.get("PIPELINE_CONF", "/work/pipeline/conf/pipline.json")))
+with open("/work/pipeline/tmp/kept.tsv", "w", encoding="utf-8") as out:
+    for line in open("/work/pipeline/tmp/clean.tsv", encoding="utf-8"):
+        city, amount = line.rstrip("\n").split("\t")
+        if int(amount) >= conf["min_amount"] and city not in conf["exclude"]:
+            out.write(line)
+EOF
+cat > /work/pipeline/stage3.py <<'EOF'
+from collections import Counter
+totals = Counter()
+for line in open("/work/pipeline/tmp/kept.tsv", encoding="utf-8"):
+    city, amount = line.rstrip("\n").split("\t")
+    totals[city] += int(amount)
+with open("/work/report.txt", "w", encoding="utf-8") as out:
+    for city, total in sorted(totals.items(), key=lambda kv: str(kv[1]), reverse=True):
+        out.write(f"{city}\t{total}\n")
+EOF'''
+check = '''python - <<'EOF'
+import glob, json
+from collections import Counter
+conf = json.load(open("/work/pipeline/conf/pipeline.json"))
+tot = Counter()
+for path in sorted(glob.glob("/work/pipeline/raw/*.csv")):
+    for line in open(path, encoding="latin-1"):
+        if line.startswith("city;"):
+            continue
+        city, amount = line.rstrip("\n").split(";")
+        if int(amount) >= conf["min_amount"] and city not in conf["exclude"]:
+            tot[city] += int(amount)
+want = [f"{c}\t{t}" for c, t in sorted(tot.items(), key=lambda kv: (-kv[1], kv[0]))]
+got = open("/work/report.txt", encoding="utf-8").read().splitlines()
+assert got == want, (got[:4], want[:4])
+EOF'''
+solution = '''sed -i 's/encoding="utf-8") *:$/encoding="latin-1"):/' /work/pipeline/stage1.py
+sed -i 's/for line in open(path, encoding="utf-8"):/for line in open(path, encoding="latin-1"):/' /work/pipeline/stage1.py
+sed -i 's/pipline.json/pipeline.json/' /work/pipeline/stage2.py
+sed -i 's/key=lambda kv: str(kv\[1\]), reverse=True/key=lambda kv: (-kv[1], kv[0])/' /work/pipeline/stage3.py
+python /work/pipeline/run_all.py'''
+
+[[task]]
+id = "service-audit"
+outputs = ["/work/audit.json"]
+category = "multi"
+instruction = "/work/services holds 60 service directories, each with a manifest.toml, a Dockerfile and a requirements.txt. Audit them and write /work/audit.json as an object with four keys, each a sorted list of service directory names: \"root_user\" (Dockerfile has no USER instruction, or its last USER is root or 0), \"unpinned\" (requirements.txt has any requirement that is not pinned with == to an exact version, like name==1.2.3; spaces around == are fine, wildcards like ==1.* and other operators are not pinned; ignore blank lines and # comments), \"no_healthcheck\" (manifest.toml has no [healthcheck] table with a non-empty path), \"port_conflict\" (services whose manifest port is also used by another service)."
+setup = '''python - <<'EOF'
+import os, random
+r = random.Random(13)
+pkgs = ["requests", "flask", "numpy", "pydantic", "redis", "sqlalchemy", "boto3", "uvicorn"]
+for i in range(60):
+    d = f"/work/services/svc-{i:02d}"
+    os.makedirs(d)
+    port = r.choice([8000 + i] * 5 + [8080, 9000])
+    hc = r.choice(['[healthcheck]\npath = "/healthz"\n', '[healthcheck]\npath = ""\n', "", '[health]\npath = "/h"\n', '[healthcheck]\ninterval = 10\n'])
+    open(f"{d}/manifest.toml", "w").write(f'name = "svc-{i:02d}"\nport = {port}\n# [healthcheck] path = "/x"\n' + hc)
+    users = r.choice([[], ["app"], ["root"], ["app", "root"], ["root", "app"], ["0"], ["1000"]])
+    lines = ["FROM python:3.12-slim", "# USER app", "WORKDIR /app"] + [f"USER {u}" for u in users] + ["COPY . .", 'CMD ["python", "main.py"]']
+    open(f"{d}/Dockerfile", "w").write("\n".join(lines) + "\n")
+    reqs = ["# pinned deps", ""]
+    for p in r.sample(pkgs, r.randint(1, 5)):
+        reqs.append(r.choice([f"{p}==1.{r.randint(0, 9)}.{r.randint(0, 9)}"] * 6 + [p, f"{p}>=1.0", f"{p}~=2.1", f"{p} == 3.0.1", f"{p}==1.*"]))
+    open(f"{d}/requirements.txt", "w").write("\n".join(reqs) + "\n")
+EOF'''
+check = '''python - <<'EOF'
+import json, os, re, tomllib
+from collections import Counter
+root = "/work/services"
+names = sorted(os.listdir(root))
+man = {n: tomllib.load(open(f"{root}/{n}/manifest.toml", "rb")) for n in names}
+def root_user(n):
+    users = [l.split(None, 1)[1].strip() for l in open(f"{root}/{n}/Dockerfile") if re.match(r"USER\s", l)]
+    return not users or users[-1] in ("root", "0")
+def unpinned(n):
+    reqs = [l.strip() for l in open(f"{root}/{n}/requirements.txt") if l.strip() and not l.strip().startswith("#")]
+    return any(not re.fullmatch(r"[A-Za-z0-9_.-]+\s*==\s*[0-9][0-9.]*", q) for q in reqs)
+ports = Counter(m["port"] for m in man.values())
+want = {"root_user": [n for n in names if root_user(n)], "unpinned": [n for n in names if unpinned(n)],
+        "no_healthcheck": [n for n in names if not (isinstance(man[n].get("healthcheck"), dict) and man[n]["healthcheck"].get("path"))],
+        "port_conflict": [n for n in names if ports[man[n]["port"]] > 1]}
+got = json.load(open("/work/audit.json"))
+bad = {k: (sorted(set(got.get(k, [])) ^ set(v))) for k, v in want.items() if got.get(k) != v}
+assert not bad, bad
+EOF'''
+solution = '''python - <<'EOF'
+import json, os, re, tomllib
+from collections import Counter
+root = "/work/services"
+names = sorted(os.listdir(root))
+man = {n: tomllib.load(open(f"{root}/{n}/manifest.toml", "rb")) for n in names}
+def root_user(n):
+    users = [l.split(None, 1)[1].strip() for l in open(f"{root}/{n}/Dockerfile") if re.match(r"USER\s", l)]
+    return not users or users[-1] in ("root", "0")
+def unpinned(n):
+    reqs = [l.strip() for l in open(f"{root}/{n}/requirements.txt") if l.strip() and not l.strip().startswith("#")]
+    return any(not re.fullmatch(r"[A-Za-z0-9_.-]+\s*==\s*[0-9][0-9.]*", q) for q in reqs)
+ports = Counter(m["port"] for m in man.values())
+json.dump({"root_user": [n for n in names if root_user(n)], "unpinned": [n for n in names if unpinned(n)],
+           "no_healthcheck": [n for n in names if not (isinstance(man[n].get("healthcheck"), dict) and man[n]["healthcheck"].get("path"))],
+           "port_conflict": [n for n in names if ports[man[n]["port"]] > 1]}, open("/work/audit.json", "w"))
+EOF'''
