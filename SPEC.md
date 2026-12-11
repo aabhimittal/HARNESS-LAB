@@ -93,6 +93,10 @@ trace store (JSONL per run) ─▶ analysis (statsmodels mixed model) ─▶ eff
 - **One step budget for everything.** Subagent steps, verification rounds and Ralph restarts all count against
   `max_steps`, so loop factors can't win by buying extra compute.
 - **Seeds are replicates, not sampling seeds.** Current Claude models reject `temperature`.
+- **Open models are a methods pilot, not a result about Claude.** `OpenAIModel` drives the same loop through any
+  OpenAI-compatible endpoint (NVIDIA NIM by default), translating the Anthropic-format history on each call. A
+  harness effect measured on one model need not transfer to another (a factor × model interaction), so such runs
+  validate the pipeline, task difficulty and costs; claims about Claude need M3/M4 on Claude (M5 tests transfer).
 - **Power:** with τ (SD of a factor's effect across tasks) = 0.2, 40 tasks × 3 seeds detects about 8 pts at
   p0 = 0.5. At equal cost more tasks beat more seeds (80×1 < 40×2), because τ only shrinks with tasks.
 

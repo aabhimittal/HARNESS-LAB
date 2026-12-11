@@ -1,5 +1,6 @@
 """Minimal ReAct loop with middleware hooks. Each harness factor is a middleware (hlab/middleware/)."""
 import json
+import os
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -29,6 +30,73 @@ class AnthropicModel:
         r = self.client.messages.create(model=self.name, max_tokens=self.max_tokens,
                                         system=system, messages=messages, **kw)
         return Step(r.content, r.stop_reason, r.usage.model_dump())
+
+
+class OpenAIModel:
+    """Any OpenAI-compatible chat endpoint (default: NVIDIA NIM). History stays in Anthropic block format and is
+    translated on every call, so middlewares, traces and the grader don't know which API is behind the loop."""
+    STOP = {"tool_calls": "tool_use", "stop": "end_turn", "length": "max_tokens", "content_filter": "refusal"}
+
+    def __init__(self, model, base_url="https://integrate.api.nvidia.com/v1", key_env="NVIDIA_API_KEY",
+                 max_tokens=4096, retries=8):
+        self.name, self.url, self.key_env, self.max_tokens, self.retries = model, base_url, key_env, max_tokens, retries
+
+    @staticmethod
+    def to_openai(system, messages, tools):
+        out = [{"role": "system", "content": system}] if system else []
+        for m in messages:
+            blocks = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]
+            blocks = [b if isinstance(b, dict) else b.model_dump() for b in blocks]
+            text = "\n".join(b["text"] for b in blocks if b["type"] == "text")
+            if m["role"] == "assistant":
+                calls = [{"id": b["id"], "type": "function",
+                          "function": {"name": b["name"], "arguments": json.dumps(b["input"])}}
+                         for b in blocks if b["type"] == "tool_use"]
+                out.append({"role": "assistant", "content": text or None, **({"tool_calls": calls} if calls else {})})
+                continue
+            for b in blocks:
+                if b["type"] == "tool_result":
+                    out.append({"role": "tool", "tool_call_id": b["tool_use_id"], "content": str(b["content"])})
+            if text:
+                out.append({"role": "user", "content": text})
+        fns = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
+                                                 "parameters": t["input_schema"]}} for t in tools]
+        return out, fns
+
+    @classmethod
+    def from_openai(cls, resp, n_messages):
+        msg, finish = resp["choices"][0]["message"], resp["choices"][0].get("finish_reason")
+        content = [TextBlock(type="text", text=msg["content"])] if msg.get("content") else []
+        for i, c in enumerate(msg.get("tool_calls") or []):
+            try:
+                args = json.loads(c["function"].get("arguments") or "{}")
+            except json.JSONDecodeError:  # goes back to the model as a tool error (missing argument)
+                args = {}
+            content.append(ToolUseBlock(type="tool_use", id=c.get("id") or f"call_{n_messages}_{i}",
+                                        name=c["function"]["name"], input=args if isinstance(args, dict) else {}))
+        stop = "tool_use" if any(b.type == "tool_use" for b in content) else cls.STOP.get(finish, "end_turn")
+        u = resp.get("usage") or {}
+        return Step(content, stop, {"input_tokens": u.get("prompt_tokens", 0),
+                                    "output_tokens": u.get("completion_tokens", 0)})
+
+    def step(self, system, messages, tools):
+        import time
+        import urllib.error
+        import urllib.request
+        msgs, fns = self.to_openai(system, messages, tools)
+        body = {"model": self.name, "messages": msgs, "max_tokens": self.max_tokens, **({"tools": fns} if fns else {})}
+        # With a network secret the proxy swaps in the real key, so a placeholder is enough here.
+        key = os.environ.get(self.key_env, "proxy-injected")
+        req = urllib.request.Request(f"{self.url}/chat/completions", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+        for attempt in range(self.retries + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=300) as r:
+                    return self.from_openai(json.load(r), len(messages))
+            except urllib.error.HTTPError as e:  # free tiers rate-limit hard: back off on 429/5xx, fail on the rest
+                if e.code not in (429, 500, 502, 503, 504) or attempt == self.retries:
+                    raise RuntimeError(f"HTTP {e.code} from {self.url}: {e.read()[:500]!r}") from e
+                time.sleep(float(e.headers.get("Retry-After") or min(60, 2 ** attempt)))
 
 
 class ScriptedModel:
