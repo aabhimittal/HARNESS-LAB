@@ -27,7 +27,9 @@ class Compaction(Middleware):
     def before_model(self, run):
         # messages[0] is prompt + previous handoff; the prompt is re-sent verbatim, the handoff rides in chunks.
         chunks = ([f"[earlier progress] {self.progress}"] if self.progress else []) + render(run.messages[1:])
-        tokens = sum(map(len, chunks)) // 4  # shortcut: chars/4 estimate, use count_tokens if thresholds matter
+        # chars/4 badly undercounts dense data (CSV, hashes, JSON tokenize at ~1.5-2 chars/token), so also use
+        # the size the API reported for the last call; that lags by the newest tool result, the estimate doesn't.
+        tokens = max(sum(map(len, chunks)) // 4, run.context_tokens)
         if tokens < self.threshold:
             return
         body = (self._summarize(run, chunks) if self.strategy == "summarize"

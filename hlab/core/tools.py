@@ -1,8 +1,9 @@
 """Tool schemas and dispatch. Every tool executes inside the sandbox, never on the host."""
 
-# shortcut: hard cap so one runaway command can't blow the context window; this is a safety rail,
-# not factor B (offload). Keep it far above typical output so the baseline stays "offload off".
-MAX_OUTPUT_CHARS = 100_000
+# Hard cap so one runaway command can't blow the context window; a safety rail, not factor B (offload: 4k).
+# 30k chars, like production harnesses: at 100k one dense result (~68k tokens of CSV) exceeded the compaction
+# threshold by itself, so compaction re-fired every step (thrash) and A x B became an artefact of this cap.
+MAX_OUTPUT_CHARS = 30_000
 BASH_TIMEOUT_S = 120
 
 

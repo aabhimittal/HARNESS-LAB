@@ -97,6 +97,10 @@ class OpenAIModel:
                 if e.code not in (429, 500, 502, 503, 504) or attempt == self.retries:
                     raise RuntimeError(f"HTTP {e.code} from {self.url}: {e.read()[:500]!r}") from e
                 time.sleep(float(e.headers.get("Retry-After") or min(60, 2 ** attempt)))
+            except (urllib.error.URLError, ConnectionError, TimeoutError):  # dropped connections are transient too
+                if attempt == self.retries:
+                    raise
+                time.sleep(min(60, 2 ** attempt))
 
 
 class ScriptedModel:
@@ -127,16 +131,21 @@ class Run:
     usage: Counter = field(default_factory=Counter)
     steps: int = 0
     max_steps: int = 30
+    context_tokens: int = 0  # prompt size the API reported for the latest call in this conversation
 
     def call_model(self, system, messages, tools):
         """Every model call (agent, summarizer, subagent) goes through here so usage is always counted."""
         s = self.model.step(system, messages, tools)
         self.usage.update({k: v for k, v in s.usage.items() if isinstance(v, int)})
+        if messages is self.messages:  # side calls (summaries) don't measure the main conversation
+            self.context_tokens = sum(s.usage.get(k) or 0 for k in
+                                      ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
         return s
 
     def restart(self, prompt):
         """Start a fresh conversation. Never edits history in place, so replayed thinking blocks stay valid."""
         self.messages = [{"role": "user", "content": prompt}]
+        self.context_tokens = 0
 
 
 class Middleware:

@@ -180,7 +180,7 @@ EOF'''
 id = "log-incident"
 outputs = ["/work/incident.json"]
 category = "search"
-instruction = "/work/logs/app.log (about 100k lines) is a multi-service log in key=value format; field order varies between lines and msg values are quoted. During 02:00:00-02:30:00 (UTC, 2026-03-01, start inclusive, end exclusive) there was an incident. Find every trace that has at least one line with level=ERROR from svc=db whose timestamp is inside that window AND whose gateway line (svc=gateway, one per trace) has status=500. Write /work/incident.json as {\"count\": <number of such traces>, \"traces\": <sorted list of their trace ids>, \"slowest\": <the trace id among them with the highest gateway latency_ms; ties by smallest trace id>}."
+instruction = "/work/logs/app.log (about 100k lines) is a multi-service log in key=value format; field order varies between lines and msg values are quoted. During 02:00:00-02:30:00 (UTC, 2026-03-01, start inclusive, end exclusive) there was an incident. Find every trace that has at least one line with level=ERROR from svc=db whose timestamp is inside that window AND whose gateway line (svc=gateway, one per trace) has status=500. Only the db line has to be inside the window; the gateway line may be logged before or after it. Write /work/incident.json as {\"count\": <number of such traces>, \"traces\": <sorted list of their trace ids>, \"slowest\": <the trace id among them with the highest gateway latency_ms; ties by smallest trace id>}."
 setup = '''mkdir -p /work/logs && python - <<'EOF'
 import random
 r = random.Random(11)
@@ -1023,7 +1023,7 @@ python /work/pipeline/run_all.py'''
 id = "service-audit"
 outputs = ["/work/audit.json"]
 category = "multi"
-instruction = "/work/services holds 60 service directories, each with a manifest.toml, a Dockerfile and a requirements.txt. Audit them and write /work/audit.json as an object with four keys, each a sorted list of service directory names: \"root_user\" (Dockerfile has no USER instruction, or its last USER is root or 0), \"unpinned\" (requirements.txt has any requirement that is not pinned with == to an exact version; ignore blank lines and # comments), \"no_healthcheck\" (manifest.toml has no [healthcheck] table with a non-empty path), \"port_conflict\" (services whose manifest port is also used by another service)."
+instruction = "/work/services holds 60 service directories, each with a manifest.toml, a Dockerfile and a requirements.txt. Audit them and write /work/audit.json as an object with four keys, each a sorted list of service directory names: \"root_user\" (Dockerfile has no USER instruction, or its last USER is root or 0), \"unpinned\" (requirements.txt has any requirement that is not pinned with == to an exact version, like name==1.2.3; spaces around == are fine, wildcards like ==1.* and other operators are not pinned; ignore blank lines and # comments), \"no_healthcheck\" (manifest.toml has no [healthcheck] table with a non-empty path), \"port_conflict\" (services whose manifest port is also used by another service)."
 setup = '''python - <<'EOF'
 import os, random
 r = random.Random(13)
