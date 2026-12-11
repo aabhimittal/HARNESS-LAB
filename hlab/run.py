@@ -3,6 +3,7 @@
     python -m hlab.run --model oracle                        # baseline config, smoke suite, no API key
     python -m hlab.run --design --tasks core --seeds 3 -j 8  # all 16 fractional-factorial configs
     python -m hlab.run --config A+B-C-D+E-F-G- --model claude-haiku-5-5
+    python -m hlab.run --model nim:qwen/qwen3-coder-480b-a35b-instruct  # NVIDIA NIM (NVIDIA_API_KEY)
 Runs whose trace already ends in run_end are skipped, so an interrupted sweep resumes where it stopped.
 """
 import argparse
@@ -13,7 +14,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from hlab.core.agent import AnthropicModel, ScriptedModel, run_agent
+from hlab.core.agent import AnthropicModel, OpenAIModel, ScriptedModel, run_agent
 from hlab.design import FACTORS, fractional_factorial
 from hlab.middleware import build, config_name
 from hlab.sandbox import DEFAULT_IMAGE, Sandbox
@@ -44,6 +45,8 @@ def make_model(name, task):
         return ScriptedModel([task["solution"]], name="oracle")
     if name == "null":
         return ScriptedModel([], name="null")
+    if name.startswith("nim:"):  # NVIDIA NIM, e.g. nim:qwen/qwen3-coder-480b-a35b-instruct
+        return OpenAIModel(name[4:])
     return AnthropicModel(name)
 
 
@@ -110,7 +113,7 @@ def run_one(task, model_name, seed, out_dir, config=BASELINE, image=DEFAULT_IMAG
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--model", default="claude-haiku-5-5", help="oracle | null | an Anthropic model id")
+    p.add_argument("--model", default="claude-haiku-5-5", help="oracle | null | an Anthropic model id | nim:<NVIDIA NIM model id>")
     p.add_argument("--tasks", default="smoke", help="suite name in hlab/tasks/ or a .toml path")
     p.add_argument("--seeds", type=int, default=1, help="replicates per (config, task); seed = replicate index")
     p.add_argument("--design", action="store_true", help="run all 16 configs of the fractional factorial")
@@ -122,7 +125,9 @@ def main(argv=None):
     a = p.parse_args(argv)
     configs = fractional_factorial() if a.design else [parse_config(c) for c in a.config or []] or [BASELINE]
     if a.model not in ("oracle", "null"):  # fail before 100s of containers on a bad key or empty credit balance
-        AnthropicModel(a.model, max_tokens=1).step("", [{"role": "user", "content": "hi"}], [])
+        m = make_model(a.model, {})
+        m.max_tokens = 1
+        m.step("", [{"role": "user", "content": "hi"}], [])
     jobs = [(t, c, s) for s in range(a.seeds) for c in configs for t in load_tasks(a.tasks)]
     with ThreadPoolExecutor(a.workers) as pool:  # docker calls are subprocesses, so threads run them in parallel
         results = list(pool.map(lambda j: run_one(j[0], a.model, j[2], a.out, j[1], a.image, a.max_steps), jobs))

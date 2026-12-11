@@ -23,11 +23,13 @@ python -m hlab.design power --tasks 20 40 80 --seeds 1 2 3   # minimum detectabl
 
 python -m hlab.run --model oracle --tasks core -j 8          # sanity: every task solvable
 python -m hlab.run --design --tasks core --seeds 2 -j 8 --model claude-haiku-5-5   # the experiment
+python -m hlab.run --design --tasks core --seeds 2 -j 3 --model nim:nvidia/nemotron-3-ultra-550b-a55b  # open model via NVIDIA NIM (NVIDIA_API_KEY)
 python -m hlab.report traces/ --out report/  # effects.csv + index.html + one effect card per factor
 ```
 
-The runner skips runs whose trace already ends in `run_end`, so an interrupted sweep resumes. An API error
-becomes a failed run, not a crash.
+The runner skips runs whose trace already ends in `run_end`, so an interrupted sweep resumes. An API or infra
+error ends the trace with `run_error` instead: the run is left out of the analysis and retried when you rerun the
+same command. Before a sweep the runner makes one 1-token call, so a bad key or empty balance fails fast.
 
 ## Layout
 
