@@ -113,14 +113,17 @@ def test_grader_rejects_symlinked_outputs_and_untrusted_code_cannot_touch_inputs
     assert run_one(guard, "oracle", 0, tmp_path / "c")["success"]
 
 
-def test_model_error_is_a_failed_run_not_a_crash(tmp_path, monkeypatch):
+def test_model_error_is_left_unfinished_so_it_is_retried_and_not_analysed(tmp_path, monkeypatch):
     import hlab.run
+    from hlab.analysis import load
 
     class Boom:
         def step(self, *a):
-            raise RuntimeError("api down")
+            raise RuntimeError("credit balance is too low")
 
     monkeypatch.setattr(hlab.run, "make_model", lambda name, task: Boom())
     r = run_one(TASKS[0], "x", 0, tmp_path)
-    assert not r["success"] and r["outcome"].startswith("error: RuntimeError")
-    assert _events(r["trace"])[-1]["event"] == "run_end"
+    assert r["error"] and r["outcome"].startswith("error: RuntimeError")
+    assert _events(r["trace"])[-1]["event"] == "run_error" and load(tmp_path).empty
+    monkeypatch.setattr(hlab.run, "make_model", lambda name, task: hlab.run.ScriptedModel([task["solution"]]))
+    assert run_one(TASKS[0], "x", 0, tmp_path)["success"]  # retried, not skipped
