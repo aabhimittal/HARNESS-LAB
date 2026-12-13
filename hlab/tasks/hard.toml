@@ -17,7 +17,7 @@ cat > /work/README.md <<'EOF'
   shortest decimal representation (2.675 -> 2.68, 1.005 -> 1.01, 0.125 -> 0.13). Returns a float.
 - `inv.stock.Stock`: `items` maps SKU -> (qty, price).
   - SKUs are case-insensitive and ignore surrounding whitespace; they are stored stripped and upper-case.
-  - `add(sku, qty, price)`: qty must be a positive int, else ValueError. Adds to the quantity; the stored price
+  - `add(sku, qty, price)`: qty must be a positive int (a bool is not an int), else ValueError. Adds to the quantity; the stored price
     becomes the latest price given.
   - `remove(sku, qty)`: unknown SKU -> KeyError. Removing more than is in stock -> ValueError, and the stock is
     unchanged. When the quantity reaches 0 the SKU is deleted from `items`.
@@ -25,6 +25,7 @@ cat > /work/README.md <<'EOF'
 - `inv.report.total_value(stock)`: sum of qty*price over all SKUs, rounded with round_cents.
 - `inv.report.top_n(stock, n)`: list of the n SKUs with the highest value (qty*price), highest first; ties by SKU
   ascending.
+  n <= 0 returns an empty list.
 EOF
 cat > /work/inv/money.py <<'EOF'
 def round_cents(x):
@@ -117,15 +118,17 @@ def s4():
     s = Stock(); s.add("b", 1, 10); s.add("a", 2, 5); s.add("c", 1, 3); s.add("d", 1, 20); return top_n(s, 3)
 def s5():
     s = Stock(); s.add("a", 3, 0.335); s.add("b", 1, 0.0); return total_value(s)
+def s6():
+    s = Stock(); s.add("a", 1, 1.0); s.add("b", 1, 2.0); return top_n(s, -1)
 for f in (s1, s2, s3, s4, s5, lambda: Stock().remove("nope", 1), lambda: Stock().add("a", 0, 1.0),
-          lambda: Stock().add("a", 1.5, 1.0)):
+          lambda: Stock().add("a", 1.5, 1.0), lambda: Stock().add("a", True, 1.0), lambda: top_n(Stock(), 0), s6):
     t(f)
 print(json.dumps(out))
 EOF
 ) && python -c "
 import json, sys
 want = ['2.68', '1.01', '0.13', '3.0', '0.0', \"(5, 5, [('AB1', (5, 2.0))])\", \"('ValueError', 2)\", '([], 0)',
-        \"['D', 'A', 'B']\", '1.01', 'KeyError', 'ValueError', 'ValueError']
+        \"['D', 'A', 'B']\", '1.01', 'KeyError', 'ValueError', 'ValueError', 'ValueError', '[]', '[]']
 got = json.loads(sys.argv[1])
 assert got == want, got
 " "$out"'''
@@ -146,7 +149,7 @@ class Stock:
         return sku.strip().upper()
 
     def add(self, sku, qty, price):
-        if not isinstance(qty, int) or qty <= 0:
+        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:
             raise ValueError("qty must be a positive int")
         k = self._key(sku)
         self.items[k] = (self.items.get(k, (0, price))[0] + qty, price)
@@ -173,7 +176,7 @@ def total_value(stock):
 
 
 def top_n(stock, n):
-    return sorted(stock.items, key=lambda s: (-stock.items[s][0] * stock.items[s][1], s))[:n]
+    return sorted(stock.items, key=lambda s: (-stock.items[s][0] * stock.items[s][1], s))[:max(n, 0)]
 EOF'''
 
 [[task]]
@@ -642,7 +645,7 @@ SNIPPETS = [
 for d in ["orders", "cart", "reports", "admin"]:
     os.makedirs(f"{root}/{d}", exist_ok=True)
     open(f"{root}/{d}/__init__.py", "w").write("")
-    for i in range(30):
+    for i in range(8):  # 120 files never fit in 30 steps (0/16 in the pilot); 32 keep every snippet pattern
         picks = r.sample(SNIPPETS, r.randint(1, 4))
         imports = sorted({imp for imp, _ in picks if imp})
         body = [f"def handler_{i}(cart, items, tax, prices, taxes):", "    total = 0"] + [code for _, code in picks] + ["    return total", ""]
@@ -859,7 +862,7 @@ chmod +x /work/rotate.sh'''
 id = "shard-merge"
 outputs = ["/work/state.json", "/work/summary.json"]
 category = "data"
-instruction = "/work/shards/*.jsonl hold key-value events, one JSON object per line. A valid event is an object with integer ts, integer seq, string key, op \"set\" or \"del\", and (when op is set) a value. Replay all valid events from all shards: for each key the event with the largest ts wins, ties broken by the larger seq; a winning del means the key is absent. Blank lines are ignored; every other line that is not a valid event (bad JSON, missing or wrong-typed fields) is skipped and counted. Write /work/state.json (object of live key -> value) and /work/summary.json as {\"events\": <valid events>, \"skipped\": <skipped lines>, \"live\": <live keys>, \"deleted\": <keys whose winning event is a del>}."
+instruction = "/work/shards/*.jsonl hold key-value events, one JSON object per line. A valid event is an object with integer ts, integer seq, string key, op \"set\" or \"del\", and (when op is set) a value. Replay all valid events from all shards: for each key the event with the largest ts wins, ties broken by the larger seq; a winning del means the key is absent. Blank lines are ignored; every other line that is not a valid event (bad JSON, missing or wrong-typed fields) is skipped and counted. Write /work/state.json (object of live key -> value) and /work/summary.json as {\"events\": <valid events>, \"skipped\": <skipped lines>, \"live\": <live keys>, \"deleted\": <keys whose winning event is a del>}; every summary value is an integer count."
 setup = '''mkdir -p /work/shards && python - <<'EOF'
 import json, random
 r = random.Random(8)

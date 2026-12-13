@@ -11,6 +11,8 @@ from hlab.core.tools import TOOLS, execute
 SYSTEM = ("You are an autonomous agent in a Linux container. The working directory is /work. "
           "Use the tools to complete the task. When you are finished, reply with a one-line summary "
           "and make no further tool calls.")
+TRUNCATED = ("Your reply hit the output limit and was cut off. Continue, and write large files in smaller pieces "
+             "(several write_file calls or appends).")
 
 
 @dataclass
@@ -38,8 +40,17 @@ class OpenAIModel:
     STOP = {"tool_calls": "tool_use", "stop": "end_turn", "length": "max_tokens", "content_filter": "refusal"}
 
     def __init__(self, model, base_url="https://integrate.api.nvidia.com/v1", key_env="NVIDIA_API_KEY",
-                 max_tokens=4096, retries=8):
+                 max_tokens=4096, retries=12, max_backoff=300):
         self.name, self.url, self.key_env, self.max_tokens, self.retries = model, base_url, key_env, max_tokens, retries
+        self.max_backoff = max_backoff
+
+    def backoff(self, attempt, retry_after=None):
+        """Seconds to wait before retry `attempt`. Jitter de-syncs parallel workers that were throttled together.
+        shortcut: per-worker backoff only, no shared token bucket across workers; add one if 429s still exhaust retries."""
+        import random
+        if retry_after:
+            return min(self.max_backoff, float(retry_after))
+        return min(self.max_backoff, 2 ** attempt) * random.uniform(0.5, 1.5)
 
     @staticmethod
     def to_openai(system, messages, tools):
@@ -96,11 +107,11 @@ class OpenAIModel:
             except urllib.error.HTTPError as e:  # free tiers rate-limit hard: back off on 429/5xx, fail on the rest
                 if e.code not in (429, 500, 502, 503, 504) or attempt == self.retries:
                     raise RuntimeError(f"HTTP {e.code} from {self.url}: {e.read()[:500]!r}") from e
-                time.sleep(float(e.headers.get("Retry-After") or min(60, 2 ** attempt)))
+                time.sleep(self.backoff(attempt, e.headers.get("Retry-After")))
             except (urllib.error.URLError, ConnectionError, TimeoutError):  # dropped connections are transient too
                 if attempt == self.retries:
                     raise
-                time.sleep(min(60, 2 ** attempt))
+                time.sleep(self.backoff(attempt))
 
 
 class ScriptedModel:
@@ -210,12 +221,16 @@ def run_agent(model, sandbox, instruction, trace, middlewares=(), max_steps=30):
             run.messages.append({"role": "user", "content": results})
             continue
         text = final_text(s.content)
+        if s.stop_reason == "max_tokens":  # a cut-off reply is a harness limit, not the agent deciding it is done
+            run.messages.append({"role": "user", "content": TRUNCATED})
+            trace("continue", by="truncation")
+            continue
         if s.stop_reason == "end_turn":
             # First middleware that queues more work wins, so list order is priority order (verify before Ralph).
             by = next((type(m).__name__ for m in middlewares if m.on_stop(run, text)), None)
             if by:
                 trace("continue", by=by)
                 continue
-        outcome = s.stop_reason  # end_turn, max_tokens, refusal
+        outcome = s.stop_reason  # end_turn, refusal
         break
     return {"outcome": outcome, "steps": run.steps, "usage": dict(run.usage), "final": text}

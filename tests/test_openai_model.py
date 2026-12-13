@@ -56,3 +56,28 @@ def test_retries_rate_limits_then_succeeds(monkeypatch):
     srv.shutdown()
     assert s.content[0].text == "hi" and len(seen) == 2
     assert seen[0][0] == "Bearer k" and seen[0][1]["model"] == "some/model" and "tools" not in seen[0][1]
+
+
+def test_truncated_reply_is_nudged_to_continue_not_ended():
+    from hlab.core.agent import TRUNCATED, Step, run_agent
+
+    class Fake:
+        name = "fake"
+        replies = [Step([TextBlock(type="text", text="cat > big <<EOF ...")], "max_tokens"),
+                   Step([TextBlock(type="text", text="done")], "end_turn")]
+
+        def step(self, system, messages, tools):
+            return self.replies.pop(0)
+
+    events = []
+    r = run_agent(Fake(), None, "task", lambda e, **kw: events.append((e, kw)))
+    assert r["outcome"] == "end_turn" and r["steps"] == 2
+    assert ("continue", {"by": "truncation"}) in events
+
+
+def test_backoff_is_capped_jittered_and_honours_retry_after():
+    m = OpenAIModel("x", max_backoff=300)
+    waits = [m.backoff(a) for a in range(13) for _ in range(20)]
+    assert max(waits) <= 450 and min(waits) >= 0.5  # cap x jitter upper bound, 2**0 x jitter lower bound
+    assert len({round(w, 6) for w in waits[:20]}) > 1  # jittered
+    assert m.backoff(3, "7") == 7 and m.backoff(3, "9999") == 300
