@@ -7,6 +7,7 @@ import html
 import os
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from hlab import analysis
@@ -24,7 +25,9 @@ padding:6px 8px;text-align:left;font-variant-numeric:tabular-nums}th{color:var(-
 
 
 def _sig(row):
-    return "pos" if row["pp_lo"] > 0 else "neg" if row["pp_hi"] < 0 else ""
+    """Main effects: Holm-adjusted p < 0.05 (the pre-registered test). 2FI chains: CI excludes zero (exploratory)."""
+    hit = row["p_holm"] < 0.05 if row["kind"] == "main" else (row["pp_lo"] > 0 or row["pp_hi"] < 0)
+    return ("pos" if row["pp"] > 0 else "neg") if hit else ""
 
 
 def _pp(row):
@@ -33,7 +36,22 @@ def _pp(row):
 
 def _effect_rows(effects):
     return "".join(f'<tr class="{_sig(r)}"><td>{html.escape(r["aliases"])}</td><td>{_pp(r)}</td>'
-                   f'<td>{r["odds_ratio"]:.2f}</td><td>{r["p"]:.3f}</td></tr>' for _, r in effects.iterrows())
+                   f'<td>{r["odds_ratio"]:.2f}</td><td>{r["p"]:.3f}</td><td>{_holm(r)}</td></tr>' for _, r in effects.iterrows())
+
+
+def _holm(row):
+    return '<span class="muted">exploratory</span>' if np.isnan(row["p_holm"]) else f'{row["p_holm"]:.3f}'
+
+
+def _failures(df):
+    """Outcome x pass/fail, and per-task truncation nudges: why runs ended, not only whether they passed."""
+    t = df.groupby(["outcome", "success"]).size().unstack(fill_value=0).reindex(columns=[1, 0], fill_value=0)
+    rows = "".join(f"<tr><td>{html.escape(str(o))}</td><td>{r[1]}</td><td>{r[0]}</td></tr>" for o, r in t.iterrows())
+    per = df.groupby("task").agg(rate=("success", "mean"), nudges=("nudges", "mean"), capped=("hit_max_steps", "mean"))
+    task_rows = "".join(f'<tr><td>{html.escape(k)}</td><td>{r["rate"]:.2f}</td><td>{r["nudges"]:.1f}</td>'
+                        f'<td>{r["capped"]:.0%}</td></tr>' for k, r in per.iterrows())
+    return ("<h2>Why runs ended</h2>" + _table(["Outcome", "Passed", "Failed"], rows) +
+            _table(["Task", "Pass rate", "Truncation nudges / run", "Hit max_steps"], task_rows))
 
 
 def _table(head, body):
@@ -57,11 +75,12 @@ def write(df, out):
     out.mkdir(parents=True, exist_ok=True)
     effects, info = analysis.fit_success(df)
     secondary = pd.concat([analysis.fit_secondary(df, m) for m in ("tokens", "wall_s", "cost")], ignore_index=True)
-    head = ["Effect (aliases)", "High vs low, success [95% CI]", "Odds ratio", "p"]
+    head = ["Effect (aliases)", "High vs low, success [95% CI]", "Odds ratio", "p", "p (Holm)"]
     note = (f'<p class="muted">{len(df)} runs, {df["task"].nunique()} tasks, {df["seed"].nunique()} seeds, '
             f'model {", ".join(df["model"].unique())}. Fit used {info["tasks_used"]} tasks; '
             f'{info["tasks_dropped"]} all-pass/all-fail tasks carry no within-task information and were dropped. '
-            "Effects are percentage points for a task of average difficulty. Green/red: CI excludes zero.</p>")
+            "Effects are percentage points for a task of average difficulty. Green/red: main effect with Holm-adjusted "
+            "p &lt; 0.05 (7 pre-registered tests), or a 2FI chain whose CI excludes zero (exploratory).</p>")
     if effects.empty:
         (out / "index.html").write_text(_page("Harness effects", "<h1>Harness effects</h1>" + note +
                                               "<p>No task has both passing and failing runs: nothing to estimate.</p>"))
@@ -69,7 +88,7 @@ def write(df, out):
     effects = effects.reindex(effects["z"].abs().sort_values(ascending=False).index)
     links = " · ".join(f'<a href="factor_{f}.html">{f} {html.escape(n)}</a>' for f, (n, _, _) in FACTORS.items())
     (out / "index.html").write_text(_page("Harness effects", f"<h1>Harness effects</h1>{note}<p>{links}</p>"
-                                          + _table(head, _effect_rows(effects))))
+                                          + _table(head, _effect_rows(effects)) + _failures(df)))
     for f, (name, low, high) in FACTORS.items():
         main = effects[effects["term"] == f]
         inter = effects[(effects["kind"] == "2FI") & effects["aliases"].str.contains(f)]

@@ -56,3 +56,50 @@ def test_retries_rate_limits_then_succeeds(monkeypatch):
     srv.shutdown()
     assert s.content[0].text == "hi" and len(seen) == 2
     assert seen[0][0] == "Bearer k" and seen[0][1]["model"] == "some/model" and "tools" not in seen[0][1]
+
+
+def test_truncated_reply_is_nudged_to_continue_not_ended():
+    from hlab.core.agent import TRUNCATED, Step, run_agent
+
+    class Fake:
+        name = "fake"
+        replies = [Step([TextBlock(type="text", text="cat > big <<EOF ...")], "max_tokens"),
+                   Step([TextBlock(type="text", text="done")], "end_turn")]
+
+        def step(self, system, messages, tools):
+            return self.replies.pop(0)
+
+    events = []
+    r = run_agent(Fake(), None, "task", lambda e, **kw: events.append((e, kw)))
+    assert r["outcome"] == "end_turn" and r["steps"] == 2
+    assert ("continue", {"by": "truncation"}) in events
+
+
+def test_backoff_is_capped_jittered_and_honours_retry_after():
+    m = OpenAIModel("x", max_backoff=300)
+    waits = [m.backoff(a) for a in range(13) for _ in range(20)]
+    assert max(waits) <= 450 and min(waits) >= 0.5  # cap x jitter upper bound, 2**0 x jitter lower bound
+    assert len({round(w, 6) for w in waits[:20]}) > 1  # jittered
+    assert m.backoff(3, "7") == 7 and m.backoff(3, "9999") == 300
+
+
+def test_rate_limiter_spaces_calls_across_threads_and_429_pauses_everyone():
+    import time
+
+    from hlab.core.agent import RateLimiter
+    lim = RateLimiter(rpm=600)  # one call per 0.1 s
+    stamps = []
+    t0 = time.monotonic()
+    workers = [threading.Thread(target=lambda: [lim.acquire() or stamps.append(time.monotonic()) for _ in range(3)])
+               for _ in range(3)]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join()
+    stamps.sort()
+    assert len(stamps) == 9 and stamps[-1] - t0 >= 0.75  # 9 calls, 8 gaps of 0.1 s, whatever the thread count
+    assert min(b - a for a, b in zip(stamps, stamps[1:])) > 0.08
+    lim.penalize(0.3)
+    t1 = time.monotonic()
+    lim.acquire()
+    assert time.monotonic() - t1 >= 0.28  # a 429 seen by one worker delays the next call of any worker

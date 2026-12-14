@@ -1,6 +1,8 @@
 """Minimal ReAct loop with middleware hooks. Each harness factor is a middleware (hlab/middleware/)."""
 import json
 import os
+import threading
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -11,6 +13,8 @@ from hlab.core.tools import TOOLS, execute
 SYSTEM = ("You are an autonomous agent in a Linux container. The working directory is /work. "
           "Use the tools to complete the task. When you are finished, reply with a one-line summary "
           "and make no further tool calls.")
+TRUNCATED = ("Your reply hit the output limit and was cut off. Continue, and write large files in smaller pieces "
+             "(several write_file calls or appends).")
 
 
 @dataclass
@@ -32,14 +36,43 @@ class AnthropicModel:
         return Step(r.content, r.stop_reason, r.usage.model_dump())
 
 
+class RateLimiter:
+    """Spaces requests from every worker thread to at most `rpm` per minute, and makes one worker's 429 pause them
+    all, so parallel workers stop re-triggering the limit together.
+    shortcut: in-process only; separate runner processes each get their own limiter."""
+
+    def __init__(self, rpm):
+        self.interval, self.next, self.lock = 60.0 / rpm, 0.0, threading.Lock()
+
+    def acquire(self):
+        with self.lock:
+            now = time.monotonic()
+            start = max(now, self.next)
+            self.next = start + self.interval
+        time.sleep(start - now)
+
+    def penalize(self, seconds):
+        with self.lock:
+            self.next = max(self.next, time.monotonic() + seconds)
+
+
 class OpenAIModel:
     """Any OpenAI-compatible chat endpoint (default: NVIDIA NIM). History stays in Anthropic block format and is
     translated on every call, so middlewares, traces and the grader don't know which API is behind the loop."""
     STOP = {"tool_calls": "tool_use", "stop": "end_turn", "length": "max_tokens", "content_filter": "refusal"}
 
     def __init__(self, model, base_url="https://integrate.api.nvidia.com/v1", key_env="NVIDIA_API_KEY",
-                 max_tokens=4096, retries=8):
+                 max_tokens=4096, retries=12, max_backoff=300, limiter=None):
         self.name, self.url, self.key_env, self.max_tokens, self.retries = model, base_url, key_env, max_tokens, retries
+        self.max_backoff, self.limiter = max_backoff, limiter
+
+    def backoff(self, attempt, retry_after=None):
+        """Seconds to wait before retry `attempt`. Jitter de-syncs parallel workers that were throttled together.
+        shortcut: per-worker backoff only, no shared token bucket across workers; add one if 429s still exhaust retries."""
+        import random
+        if retry_after:
+            return min(self.max_backoff, float(retry_after))
+        return min(self.max_backoff, 2 ** attempt) * random.uniform(0.5, 1.5)
 
     @staticmethod
     def to_openai(system, messages, tools):
@@ -80,7 +113,6 @@ class OpenAIModel:
                                     "output_tokens": u.get("completion_tokens", 0)})
 
     def step(self, system, messages, tools):
-        import time
         import urllib.error
         import urllib.request
         msgs, fns = self.to_openai(system, messages, tools)
@@ -90,17 +122,23 @@ class OpenAIModel:
         req = urllib.request.Request(f"{self.url}/chat/completions", json.dumps(body).encode(),
                                      {"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
         for attempt in range(self.retries + 1):
+            if self.limiter:
+                self.limiter.acquire()
             try:
                 with urllib.request.urlopen(req, timeout=300) as r:
                     return self.from_openai(json.load(r), len(messages))
             except urllib.error.HTTPError as e:  # free tiers rate-limit hard: back off on 429/5xx, fail on the rest
                 if e.code not in (429, 500, 502, 503, 504) or attempt == self.retries:
                     raise RuntimeError(f"HTTP {e.code} from {self.url}: {e.read()[:500]!r}") from e
-                time.sleep(float(e.headers.get("Retry-After") or min(60, 2 ** attempt)))
+                wait = self.backoff(attempt, e.headers.get("Retry-After"))
+                if self.limiter and e.code == 429:  # the quota is shared, so every worker waits; acquire() sleeps
+                    self.limiter.penalize(wait)
+                else:
+                    time.sleep(wait)
             except (urllib.error.URLError, ConnectionError, TimeoutError):  # dropped connections are transient too
                 if attempt == self.retries:
                     raise
-                time.sleep(min(60, 2 ** attempt))
+                time.sleep(self.backoff(attempt))
 
 
 class ScriptedModel:
@@ -210,12 +248,16 @@ def run_agent(model, sandbox, instruction, trace, middlewares=(), max_steps=30):
             run.messages.append({"role": "user", "content": results})
             continue
         text = final_text(s.content)
+        if s.stop_reason == "max_tokens":  # a cut-off reply is a harness limit, not the agent deciding it is done
+            run.messages.append({"role": "user", "content": TRUNCATED})
+            trace("continue", by="truncation")
+            continue
         if s.stop_reason == "end_turn":
             # First middleware that queues more work wins, so list order is priority order (verify before Ralph).
             by = next((type(m).__name__ for m in middlewares if m.on_stop(run, text)), None)
             if by:
                 trace("continue", by=by)
                 continue
-        outcome = s.stop_reason  # end_turn, max_tokens, refusal
+        outcome = s.stop_reason  # end_turn, refusal
         break
     return {"outcome": outcome, "steps": run.steps, "usage": dict(run.usage), "final": text}
