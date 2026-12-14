@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
+from statsmodels.stats.multitest import multipletests
 from scipy.special import expit, logit
 
 from hlab.design import FACTORS, alias_chains
@@ -31,6 +32,7 @@ def load(trace_dir):
         start, end = json.loads(lines[0]), json.loads(lines[-1])
         if start.get("event") != "run_start" or end.get("event") != "run_end":
             continue
+        continues = [json.loads(x).get("by") for x in lines if '"event": "continue"' in x]
         usage = end.get("usage") or {}
         tin, tout = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
         price = PRICES.get(start["model"])
@@ -38,7 +40,9 @@ def load(trace_dir):
                      "category": start.get("category") or "none", "seed": start["seed"], "model": start["model"],
                      "success": int(end["success"]), "input_tokens": tin, "output_tokens": tout,
                      "tokens": tin + tout, "cost": (tin * price[0] + tout * price[1]) / 1e6 if price else np.nan,
-                     "wall_s": end["wall_s"], "steps": end.get("steps"), "trace": str(path)})
+                     "wall_s": end["wall_s"], "steps": end.get("steps"), "outcome": end.get("outcome", "unknown"),
+                     "hit_max_steps": end.get("outcome") == "max_steps", "continues": len(continues),
+                     "nudges": continues.count("truncation"), "trace": str(path)})
     return pd.DataFrame(rows)
 
 
@@ -75,8 +79,12 @@ def fit_success(df):
                      "coef": b, "se": res.bse[term], "ci_lo": lo, "ci_hi": hi, "z": b / res.bse[term],
                      "p": res.pvalues[term], "odds_ratio": np.exp(2 * b),
                      "pp": pp(b), "pp_lo": pp(lo), "pp_hi": pp(hi)})
+    out = pd.DataFrame(rows)
+    main = out["kind"] == "main"  # Holm over the 7 pre-registered main effects only; 2FI chains are exploratory
+    out["p_holm"] = np.nan
+    out.loc[main, "p_holm"] = multipletests(out.loc[main, "p"], method="holm")[1]
     info = {"tasks_used": len(tasks), "tasks_dropped": int(rates.size - len(tasks)), "runs": len(used)}
-    return pd.DataFrame(rows), info
+    return out, info
 
 
 def fit_secondary(df, metric):

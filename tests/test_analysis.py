@@ -74,3 +74,28 @@ def test_effect_cards(df, tmp_path):
 def test_report_without_variation(df, tmp_path):
     d = df.assign(success=1)
     assert "nothing to estimate" in report.write(d, tmp_path).read_text()
+
+
+def test_holm_adjusts_main_effects_only(df):
+    e, _ = analysis.fit_success(df)
+    main, inter = e[e["kind"] == "main"], e[e["kind"] == "2FI"]
+    assert (main["p_holm"] >= main["p"] - 1e-12).all() and main["p_holm"].le(1).all()
+    order = main.sort_values("p")["p_holm"].to_numpy()
+    assert (np.diff(order) >= -1e-12).all()  # Holm preserves the ranking of p-values
+    assert inter["p_holm"].isna().all()
+    assert e.set_index("term").loc["A", "p_holm"] < 0.05  # the planted effect survives correction
+
+
+def test_failure_tags_come_from_the_trace(tmp_path):
+    lines = [{"event": "run_start", "run_id": "r", "config": {}, "task": "t", "seed": 0, "model": "m"},
+             {"event": "continue", "by": "truncation"}, {"event": "continue", "by": "truncation"},
+             {"event": "continue", "by": "Ralph"},
+             {"event": "run_end", "run_id": "r", "success": True, "wall_s": 1, "steps": 40, "outcome": "max_steps"}]
+    (tmp_path / "r.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+    row = analysis.load(tmp_path).iloc[0]
+    assert row["nudges"] == 2 and row["continues"] == 3 and row["hit_max_steps"] and row["outcome"] == "max_steps"
+
+
+def test_report_shows_holm_and_failure_table(df, tmp_path):
+    html = report.write(df.assign(outcome="end_turn", nudges=0, hit_max_steps=False), tmp_path).read_text()
+    assert "p (Holm)" in html and "exploratory" in html and "Why runs ended" in html

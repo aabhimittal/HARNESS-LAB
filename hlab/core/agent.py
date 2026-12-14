@@ -1,6 +1,8 @@
 """Minimal ReAct loop with middleware hooks. Each harness factor is a middleware (hlab/middleware/)."""
 import json
 import os
+import threading
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -34,15 +36,35 @@ class AnthropicModel:
         return Step(r.content, r.stop_reason, r.usage.model_dump())
 
 
+class RateLimiter:
+    """Spaces requests from every worker thread to at most `rpm` per minute, and makes one worker's 429 pause them
+    all, so parallel workers stop re-triggering the limit together.
+    shortcut: in-process only; separate runner processes each get their own limiter."""
+
+    def __init__(self, rpm):
+        self.interval, self.next, self.lock = 60.0 / rpm, 0.0, threading.Lock()
+
+    def acquire(self):
+        with self.lock:
+            now = time.monotonic()
+            start = max(now, self.next)
+            self.next = start + self.interval
+        time.sleep(start - now)
+
+    def penalize(self, seconds):
+        with self.lock:
+            self.next = max(self.next, time.monotonic() + seconds)
+
+
 class OpenAIModel:
     """Any OpenAI-compatible chat endpoint (default: NVIDIA NIM). History stays in Anthropic block format and is
     translated on every call, so middlewares, traces and the grader don't know which API is behind the loop."""
     STOP = {"tool_calls": "tool_use", "stop": "end_turn", "length": "max_tokens", "content_filter": "refusal"}
 
     def __init__(self, model, base_url="https://integrate.api.nvidia.com/v1", key_env="NVIDIA_API_KEY",
-                 max_tokens=4096, retries=12, max_backoff=300):
+                 max_tokens=4096, retries=12, max_backoff=300, limiter=None):
         self.name, self.url, self.key_env, self.max_tokens, self.retries = model, base_url, key_env, max_tokens, retries
-        self.max_backoff = max_backoff
+        self.max_backoff, self.limiter = max_backoff, limiter
 
     def backoff(self, attempt, retry_after=None):
         """Seconds to wait before retry `attempt`. Jitter de-syncs parallel workers that were throttled together.
@@ -91,7 +113,6 @@ class OpenAIModel:
                                     "output_tokens": u.get("completion_tokens", 0)})
 
     def step(self, system, messages, tools):
-        import time
         import urllib.error
         import urllib.request
         msgs, fns = self.to_openai(system, messages, tools)
@@ -101,13 +122,19 @@ class OpenAIModel:
         req = urllib.request.Request(f"{self.url}/chat/completions", json.dumps(body).encode(),
                                      {"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
         for attempt in range(self.retries + 1):
+            if self.limiter:
+                self.limiter.acquire()
             try:
                 with urllib.request.urlopen(req, timeout=300) as r:
                     return self.from_openai(json.load(r), len(messages))
             except urllib.error.HTTPError as e:  # free tiers rate-limit hard: back off on 429/5xx, fail on the rest
                 if e.code not in (429, 500, 502, 503, 504) or attempt == self.retries:
                     raise RuntimeError(f"HTTP {e.code} from {self.url}: {e.read()[:500]!r}") from e
-                time.sleep(self.backoff(attempt, e.headers.get("Retry-After")))
+                wait = self.backoff(attempt, e.headers.get("Retry-After"))
+                if self.limiter and e.code == 429:  # the quota is shared, so every worker waits; acquire() sleeps
+                    self.limiter.penalize(wait)
+                else:
+                    time.sleep(wait)
             except (urllib.error.URLError, ConnectionError, TimeoutError):  # dropped connections are transient too
                 if attempt == self.retries:
                     raise

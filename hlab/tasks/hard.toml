@@ -645,8 +645,10 @@ SNIPPETS = [
 for d in ["orders", "cart", "reports", "admin"]:
     os.makedirs(f"{root}/{d}", exist_ok=True)
     open(f"{root}/{d}/__init__.py", "w").write("")
-    for i in range(8):  # 120 files never fit in 30 steps (0/16 in the pilot); 32 keep every snippet pattern
+    for i in range(3):  # 120 files: 0/16 in the pilot, 32 files: 0/4 in validation (agents edit file by file)
         picks = r.sample(SNIPPETS, r.randint(1, 4))
+        if d == "orders" and i == 0:  # guarantee every pattern appears at least once
+            picks = SNIPPETS
         imports = sorted({imp for imp, _ in picks if imp})
         body = [f"def handler_{i}(cart, items, tax, prices, taxes):", "    total = 0"] + [code for _, code in picks] + ["    return total", ""]
         filler = [line for k in range(r.randint(1, 3)) for line in (f"def helper_{i}_{k}(x):", f"    return x * {k} + {i}", "", "")]

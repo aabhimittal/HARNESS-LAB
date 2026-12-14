@@ -14,7 +14,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from hlab.core.agent import AnthropicModel, OpenAIModel, ScriptedModel, run_agent
+from hlab.core.agent import AnthropicModel, OpenAIModel, RateLimiter, ScriptedModel, run_agent
 from hlab.design import FACTORS, fractional_factorial
 from hlab.middleware import build, config_name
 from hlab.sandbox import DEFAULT_IMAGE, Sandbox
@@ -25,6 +25,7 @@ BASELINE = {f: -1 for f in FACTORS}
 # Checks run agent code through `untrusted`: as nobody, unable to regain root via setuid, so it can't rewrite the
 # root-owned inputs or interpreter. Checks must decide pass/fail in trusted code, never by agent code's exit status
 # alone (it could just call os._exit(0)), except where that status is the thing being graded (write-tests).
+LIMITER = None  # set by --rpm; shared by every worker's model
 UNTRUSTED = 'umask 022\nuntrusted() { setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs -- "$@"; }\n'
 
 
@@ -46,7 +47,7 @@ def make_model(name, task):
     if name == "null":
         return ScriptedModel([], name="null")
     if name.startswith("nim:"):  # NVIDIA NIM, e.g. nim:qwen/qwen3-coder-480b-a35b-instruct
-        return OpenAIModel(name[4:])
+        return OpenAIModel(name[4:], limiter=LIMITER)
     return AnthropicModel(name)
 
 
@@ -76,7 +77,7 @@ def grade(task, agent_sb, image=DEFAULT_IMAGE):
     return rc, out, copied
 
 
-def run_one(task, model_name, seed, out_dir, config=BASELINE, image=DEFAULT_IMAGE, max_steps=30):
+def run_one(task, model_name, seed, out_dir, config=BASELINE, image=DEFAULT_IMAGE, max_steps=40):
     run_id = f"{config_name(config)}__{task['id']}__s{seed}"
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -120,9 +121,12 @@ def main(argv=None):
     p.add_argument("--config", action="append", help="a config like A+B-C-D+E-F-G- (repeatable)")
     p.add_argument("--out", default="traces")
     p.add_argument("--image", default=DEFAULT_IMAGE)
-    p.add_argument("--max-steps", type=int, default=30)
+    p.add_argument("--max-steps", type=int, default=40)  # 30 bound 20/24 validation runs
     p.add_argument("-j", "--workers", type=int, default=1)
+    p.add_argument("--rpm", type=float, default=0, help="cap on API requests per minute across all workers (0 = off)")
     a = p.parse_args(argv)
+    global LIMITER
+    LIMITER = RateLimiter(a.rpm) if a.rpm > 0 else None
     configs = fractional_factorial() if a.design else [parse_config(c) for c in a.config or []] or [BASELINE]
     if a.model not in ("oracle", "null"):  # fail before 100s of containers on a bad key or empty credit balance
         m = make_model(a.model, {})
