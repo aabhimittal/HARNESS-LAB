@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HARNESS-LAB Demo</title>
+<meta name="description" content="Plain-language explainer of HARNESS-LAB's 704-run experiment: which of seven AI-agent add-ons changed success or cost.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1217);--ink:light-dark(#10131a,#e7e9ee);--mute:light-dark(#5d6472,#9aa1ad);--rule:light-dark(#dfe2e8,#2a2f39);--panel:light-dark(#f6f7f9,#161a21);--up:light-dark(#c1121f,#ff5a66);--down:light-dark(#0b4f8a,#5aa9ff);--good:light-dark(#1d6b3a,#5fd08a);--warn:light-dark(#fff3c4,#3a3110)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Literata,Georgia,serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.alt{background:var(--panel)}
+.wrap{max-width:1100px;margin:0 auto}
+h1{font-size:clamp(32px,4.6vw,50px);line-height:1.06;letter-spacing:-.02em;font-weight:600;margin:0 0 14px;max-width:20ch}
+h2{font-size:clamp(24px,2.6vw,30px);line-height:1.15;letter-spacing:-.01em;font-weight:600;margin:0 0 10px;max-width:30ch}
+h3{font-size:18px;margin:0 0 4px}
+p{margin:0 0 14px;max-width:68ch}
+.lede{font-size:19px;max-width:60ch}
+.note{background:var(--warn);border:1px solid color-mix(in srgb,var(--ink) 25%,transparent);padding:10px 14px;font-size:15px;max-width:none;border-radius:6px}
+.take{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:16px;margin-top:22px}
+.take div{border-top:3px solid var(--ink);padding-top:10px}
+.take b{display:block;font-size:34px;line-height:1.1;font-weight:600}
+.take span{font-size:15px;color:var(--mute)}
+.feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(16em,1fr));gap:14px;margin-top:16px}
+.feat div{background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:14px 16px;font-size:15px}
+.feat .k{font-size:13px;color:var(--mute);display:block;margin-bottom:2px}
+.feat i{color:var(--mute)}
+.chart{margin-top:18px;border-top:1px solid var(--ink)}
+.r{display:grid;grid-template-columns:minmax(8em,15em) minmax(0,1fr) 7.5em;gap:14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--rule);font-size:15px}
+.r .v{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.r .v small{display:block;font-weight:400;color:var(--mute);font-size:13px}
+.tr{position:relative;height:26px}
+.z{position:absolute;top:-6px;bottom:-6px;width:2px;background:var(--ink)}
+.rg{position:absolute;top:7px;height:12px;border-radius:6px;opacity:.28}
+.dt{position:absolute;top:4px;width:18px;height:18px;margin-left:-9px;border-radius:50%;border:2px solid var(--bg)}
+.ax{position:relative;height:20px;font-size:13px;color:var(--mute)}.ax span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.how{display:flex;gap:22px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin-top:12px}
+.how i{display:inline-block;vertical-align:middle;margin-right:6px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:36px;align-items:start}
+.tk{display:grid;grid-template-columns:minmax(7em,10em) minmax(0,1fr) minmax(0,1fr);gap:6px 14px;align-items:center;font-size:14px}
+.tk>b{font-size:13px;color:var(--mute);font-weight:600}
+.bar{position:relative;height:22px;background:var(--rule);border-radius:4px}
+.bar i{position:absolute;inset:0 auto 0 0;border-radius:4px}
+.bar span{position:absolute;left:7px;top:0;font-size:13px;line-height:22px;font-variant-numeric:tabular-nums}
+.grid{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:3px;margin:14px 0 6px}
+.grid i{aspect-ratio:1;border-radius:3px;background:var(--rule)}
+.grid i.on{background:var(--up)}
+ul{margin:0 0 14px;padding-left:1.2em;max-width:68ch}li{margin-bottom:8px}
+details{margin-top:18px;border-top:1px solid var(--rule);padding-top:12px}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+summary:focus-visible{outline:2px solid var(--down);outline-offset:2px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums;width:100%}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--rule);white-space:nowrap}
+footer{font-size:14px;color:var(--mute)}
+code{font-family:ui-monospace,monospace;font-size:.9em}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}.r{grid-template-columns:minmax(0,1fr) 6.5em}.r .tr{grid-column:1/-1;grid-row:2}.tk{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.tk>.n{grid-column:1/-1;margin-top:6px}}
+</style>
+
+</head><body>
+<section class="band"><div class="wrap">
+  <p class="note"><b>Real experiment, open model.</b> The AI here is <b>Nemotron-3.5-Lightning</b>, a small open model, <b>not Claude</b>. What holds for this model may not hold for Claude.</p>
+  <h1>Seven add-ons for an AI coding agent: none made it succeed more often, but some made it much cheaper or much costlier</h1>
+  <p class="lede">We gave an AI agent 11 hard programming tasks. Around it we switched 7 optional "add-ons" on and off in different combinations, and ran everything 4 times: 704 attempts in total. Then we asked of each add-on: does it help the agent finish the task, and what does it cost?</p>
+  <div class="take">
+    <div><b>68%</b><span>of the 704 attempts succeeded (479). That is the baseline everything is compared against.</span></div>
+    <div><b>0 of 7</b><span>add-ons clearly changed the success rate. Any real effect is smaller than about 9 points.</span></div>
+    <div><b>−27%</b><span>tokens (the AI's "fuel") when the output-offload add-on was on, with no loss in success.</span></div>
+    <div><b>57%</b><span>of attempts ran out of their 40-step allowance. That, not the add-ons, explains most failures.</span></div>
+  </div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+  <h2>What is a "harness", and what are the seven add-ons?</h2>
+  <p>The AI model is like a chef. The <b>harness</b> is the kitchen around the chef: the notepad, the timer, the assistants and the recipe binder. The model never changes here; only the kitchen does. Each add-on is one piece of kitchen equipment we could put in or take out.</p>
+  <div class="feat" id="feat"></div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>Question 1: did any add-on make the agent succeed more often?</h2>
+  <p><b>No, not clearly.</b> Each row shows how the success rate changed when that add-on was switched on. The dot is our best estimate. The shaded bar is the <b>range of plausible values</b>: we are 95% confident the true effect sits somewhere inside it. Six of the seven bars cross the black zero line, so for those add-ons "no effect at all" is still a plausible answer. The seventh is explained below the chart.</p>
+  <div class="chart" id="succ"></div>
+  <div class="r" style="border:0;padding-top:4px"><div></div><div class="ax" id="ax1"></div><div></div></div>
+  <div class="how"><span><i style="width:18px;height:12px;border-radius:6px;background:var(--mute);opacity:.4"></i>Plausible range (95%)</span><span><i style="width:2px;height:16px;background:var(--ink)"></i>No change</span></div>
+  <p style="margin-top:18px"><b>What about "skill menus", at −9 points?</b> It looks harmful, and its range only just misses zero. But we tested 7 add-ons at once. It's like rolling 7 dice and getting one six: something that looks special will turn up by luck alone fairly often. Before the experiment we committed to a correction for this (called Holm), and after the correction the skill-menu result is no longer convincing. It is worth a dedicated follow-up test, but it isn't a finding yet.</p>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+  <h2>Question 2: what did each add-on cost?</h2>
+  <p>This is where the add-ons really differ. <b>Tokens</b> are the units an AI is billed in, roughly its fuel. Each row shows how much more or less fuel an attempt used with that add-on switched on. <span style="color:var(--good);font-weight:600">Green</span> means clearly cheaper, <span style="color:var(--up);font-weight:600">red</span> clearly costlier, and grey means we can't tell.</p>
+  <div class="chart" id="cost"></div>
+  <div class="r" style="border:0;padding-top:4px"><div></div><div class="ax" id="ax2"></div><div></div></div>
+  <ul style="margin-top:18px">
+    <li><b>Output offload is the clear winner.</b> It uses about a quarter less fuel, and success didn't drop. Instead of pasting a 10,000-line log into the AI's memory, it saves the log to a file and shows only the start and end.</li>
+    <li><b>Self-checking and the retry loop are clear losers.</b> They use 25–36% more fuel and take 21–24% more steps, for no extra success. Under a 40-step limit, those extra steps eat into the time left to finish.</li>
+    <li><b>The planning file costs extra too</b> (+22% fuel, +11% steps), with no clear gain in success.</li>
+    <li><b>Skill menus save fuel</b> (−24%), but may cost some success, which is the trade-off to test next.</li>
+  </ul>
+</div></section>
+
+<section class="band"><div class="wrap two">
+  <div>
+    <h2>So why did 32% of attempts fail?</h2>
+    <p>Mostly <b>the clock ran out</b>. Each attempt could take at most 40 steps, where a step is one action such as reading a file or running a test. It's like an exam with a hard time limit: 400 of 704 attempts used all 40 steps, and those account for 162 of the 225 failures.</p>
+    <p>The task list on the right shows this. Tasks where the agent hit the limit most often (right bar) are the ones it passed least (left bar). On "api-rename" it had to edit 12 files and almost never finished in time: 2 passes out of 64.</p>
+    <p>An earlier problem is fixed. The AI's replies used to get cut off mid-sentence, which ended the attempt. Now the harness says "please continue", and no attempt failed that way.</p>
+  </div>
+  <div class="tk" id="tasks"></div>
+</div></section>
+
+<section class="band alt"><div class="wrap two">
+  <div>
+    <h2>How can 16 setups test 7 switches?</h2>
+    <p>Seven on/off switches give 2×2×2×2×2×2×2 = <b>128</b> possible setups. Testing them all 44 times would take 5,632 attempts. Instead we used a <b>fractional factorial</b> design: a carefully chosen 16 of the 128, in which every switch is on in exactly half of the setups and off in the other half, perfectly balanced against every other switch.</p>
+    <p>Think of tasting soups. To learn whether salt helps, you don't need every soup ever cooked, just a balanced set where salt is in half of them and every other ingredient is spread evenly across both halves. The catch is that some <i>pairs</i> of switches get tangled together, so a combined effect of two switches can't be pinned on one specific pair. None of the tangled pairs showed anything anyway (all within ±3.5 points).</p>
+  </div>
+  <div>
+    <p style="font-size:14px;color:var(--mute);margin:0">The 128 possible setups. The 16 we ran are in red.</p>
+    <div class="grid" id="grid" role="img" aria-label="128 squares with 16 highlighted"></div>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <h2>What to keep in mind</h2>
+  <ul>
+    <li><b>Not Claude.</b> A smaller model may use these add-ons very differently.</li>
+    <li><b>40-step limit.</b> The results are "with a 40-step budget". With more steps, the self-checking and retry add-ons might pay off.</li>
+    <li><b>The run was interrupted.</b> The computer running the experiment restarted six times, and the AI service was about 7× slower for part of the run. The success rate stayed steady (63–72%) through each stretch, which is reassuring but doesn't completely rule out timing effects.</li>
+    <li><b>Rules set in advance.</b> The analysis plan was written down before any result was seen, and nobody looked at results until all 704 attempts were done. That protects against finding patterns by searching for them.</li>
+  </ul>
+  <details>
+    <summary>Exact numbers, for statisticians</summary>
+    <p style="font-size:15px">Success: a binomial GLM with task fixed effects, effects in percentage points at average task difficulty, and Holm correction over the 7 main effects. Cost: OLS on log1p(tokens) and log1p(steps) with task fixed effects, uncorrected. Design: 2<sup>7−3</sup> Resolution IV, E=BCD, F=ABC, G=ACD.</p>
+    <div class="scroll"><table id="tech"></table></div>
+  </details>
+</div></section>
+
+<footer class="band alt"><div class="wrap">
+  <p>The source is the <a href="https://github.com/aabhimittal/HARNESS-LAB" style="color:inherit">HARNESS-LAB repository</a>. Full write-up: <code>docs/main-results.md</code>; pre-registration: <code>docs/prereg.md</code>.</p>
+</div></footer>
+
+<script>
+{
+const D = {"effects": [{"term": "A", "aliases": "A", "kind": "main", "coef": -0.1757, "ci_lo": -0.3746, "ci_hi": 0.0232, "p": 0.0833, "p_holm": 0.4998, "pp": -7.63, "pp_lo": -16.18, "pp_hi": 1.01}, {"term": "B", "aliases": "B", "kind": "main", "coef": 0.0296, "ci_lo": -0.1689, "ci_hi": 0.2281, "p": 0.7702, "p_holm": 1.0, "pp": 1.29, "pp_lo": -7.34, "pp_hi": 9.9}, {"term": "C", "aliases": "C", "kind": "main", "coef": 0.1322, "ci_lo": -0.0666, "ci_hi": 0.331, "p": 0.1925, "p_holm": 0.9623, "pp": 5.74, "pp_lo": -2.9, "pp_hi": 14.31}, {"term": "D", "aliases": "D", "kind": "main", "coef": -0.0278, "ci_lo": -0.2263, "ci_hi": 0.1708, "p": 0.7839, "p_holm": 1.0, "pp": -1.21, "pp_lo": -9.82, "pp_hi": 7.42}, {"term": "E", "aliases": "E", "kind": "main", "coef": -0.05, "ci_lo": -0.2486, "ci_hi": 0.1485, "p": 0.6214, "p_holm": 1.0, "pp": -2.18, "pp_lo": -10.78, "pp_hi": 6.45}, {"term": "F", "aliases": "F", "kind": "main", "coef": 0.0979, "ci_lo": -0.1007, "ci_hi": 0.2966, "p": 0.334, "p_holm": 1.0, "pp": 4.26, "pp_lo": -4.38, "pp_hi": 12.84}, {"term": "G", "aliases": "G", "kind": "main", "coef": -0.214, "ci_lo": -0.4131, "ci_hi": -0.0148, "p": 0.0352, "p_holm": 0.2465, "pp": -9.28, "pp_lo": -17.81, "pp_hi": -0.64}, {"term": "AB", "aliases": "AB = CF = EG", "kind": "2FI", "coef": -0.0444, "ci_lo": -0.243, "ci_hi": 0.1541, "p": 0.661, "p_holm": null, "pp": -1.93, "pp_lo": -10.54, "pp_hi": 6.7}, {"term": "AC", "aliases": "AC = BF = DG", "kind": "2FI", "coef": -0.0334, "ci_lo": -0.2319, "ci_hi": 0.1651, "p": 0.7417, "p_holm": null, "pp": -1.45, "pp_lo": -10.06, "pp_hi": 7.17}, {"term": "AD", "aliases": "AD = CG = EF", "kind": "2FI", "coef": 0.0031, "ci_lo": -0.1954, "ci_hi": 0.2016, "p": 0.9754, "p_holm": null, "pp": 0.14, "pp_lo": -8.48, "pp_hi": 8.75}, {"term": "AE", "aliases": "AE = BG = DF", "kind": "2FI", "coef": -0.0093, "ci_lo": -0.2077, "ci_hi": 0.1891, "p": 0.9269, "p_holm": null, "pp": -0.4, "pp_lo": -9.01, "pp_hi": 8.21}, {"term": "AF", "aliases": "AF = BC = DE", "kind": "2FI", "coef": -0.0743, "ci_lo": -0.2725, "ci_hi": 0.1239, "p": 0.4626, "p_holm": null, "pp": -3.23, "pp_lo": -11.81, "pp_hi": 5.39}, {"term": "AG", "aliases": "AG = BE = CD", "kind": "2FI", "coef": 0.0014, "ci_lo": -0.1971, "ci_hi": 0.1998, "p": 0.9893, "p_holm": null, "pp": 0.06, "pp_lo": -8.55, "pp_hi": 8.67}, {"term": "BD", "aliases": "BD = CE = FG", "kind": "2FI", "coef": -0.0792, "ci_lo": -0.2775, "ci_hi": 0.1192, "p": 0.434, "p_holm": null, "pp": -3.44, "pp_lo": -12.02, "pp_hi": 5.18}], "cost": {"A": {"tokens": [-5.9, -13.1, 1.8], "steps": [-1.5, -5.7, 2.9]}, "B": {"tokens": [-26.7, -32.2, -20.7], "steps": [3.1, -1.4, 7.7]}, "C": {"tokens": [21.6, 12.4, 31.6], "steps": [10.7, 5.9, 15.6]}, "D": {"tokens": [36.0, 25.7, 47.2], "steps": [24.2, 18.9, 29.8]}, "E": {"tokens": [24.8, 15.3, 35.0], "steps": [21.1, 15.9, 26.5]}, "F": {"tokens": [3.0, -4.8, 11.5], "steps": [0.3, -4.0, 4.8]}, "G": {"tokens": [-24.1, -29.8, -17.8], "steps": [-12.5, -16.3, -8.6]}}, "tasks": [{"task": "repo-bugs", "rate": 0.969, "maxs": 0.344, "nudges": 0.02}, {"task": "shard-merge", "rate": 0.969, "maxs": 0.266, "nudges": 0.0}, {"task": "sql-report", "rate": 0.906, "maxs": 0.359, "nudges": 0.0}, {"task": "service-audit", "rate": 0.859, "maxs": 0.531, "nudges": 0.5}, {"task": "pipeline-chain", "rate": 0.828, "maxs": 0.344, "nudges": 0.0}, {"task": "sales-cleaning", "rate": 0.734, "maxs": 0.484, "nudges": 0.14}, {"task": "config-migration", "rate": 0.656, "maxs": 0.875, "nudges": 2.42}, {"task": "rotate-script", "rate": 0.656, "maxs": 0.906, "nudges": 2.72}, {"task": "log-incident", "rate": 0.469, "maxs": 0.406, "nudges": 0.02}, {"task": "ledger-spec", "rate": 0.406, "maxs": 0.875, "nudges": 1.25}, {"task": "api-rename", "rate": 0.031, "maxs": 0.859, "nudges": 0.33}], "outcome": {"end_turn": [241, 63], "max_steps": [238, 162]}, "info": {"runs": 704, "passed": 479, "rate": 0.6804, "tasks": 11, "seeds": 4}};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const F = {
+  A: ['Memory compaction', 'When the conversation gets long, keep the parts relevant to the task instead of a generic summary.', 'Like tidying your desk by keeping the papers for today\'s job, not just stacking everything.'],
+  B: ['Output offload', 'Huge command outputs go to a file; the AI sees only the head and tail.', 'Like reading the first and last page of a 300-page printout, and knowing where the rest is.'],
+  C: ['Planning file', 'The agent keeps a written to-do list it re-reads as it works.', 'Like a chef\'s prep list taped to the wall.'],
+  D: ['Self-checking', 'Before declaring "done", the agent is pushed to verify its own work.', 'Like re-reading your exam answers before handing it in.'],
+  E: ['Retry loop', 'If the agent stops before the task passes, it is sent back in to keep going.', 'Like a coach sending you back on the field.'],
+  F: ['Helpers', 'The agent can hand side-jobs to sub-agents with their own fresh memory.', 'Like a head chef delegating chopping to a sous-chef.'],
+  G: ['Skill menus', 'Instead of reading every how-to guide up front, the agent sees a short menu and opens a guide only when needed.', 'Like a table of contents instead of the whole binder.'],
+};
+const E = Object.fromEntries(D.effects.map(e => [e.term, e]));
+const keys = Object.keys(F);
+$('feat').innerHTML = keys.map(k => `<div><span class="k">${k}</span><h3>${esc(F[k][0])}</h3>${esc(F[k][1])}<br><i>${esc(F[k][2])}</i></div>`).join('');
+
+function rows(el, ax, lo, hi, ticks, get, unit) {
+  const x = v => ((v - lo) / (hi - lo) * 100).toFixed(2) + '%';
+  el.innerHTML = keys.map(k => { const [m, l, h, c, sub] = get(k);
+    return `<div class="r"><div><b>${esc(F[k][0])}</b></div>
+      <div class="tr"><div class="z" style="left:${x(0)}"></div><div class="rg" style="left:${x(l)};width:calc(${x(h)} - ${x(l)});background:${c}"></div><div class="dt" style="left:${x(m)};background:${c}"></div></div>
+      <div class="v">${m >= 0 ? '+' : '−'}${Math.abs(m).toFixed(0)}${unit}<small>${esc(sub)}</small></div></div>`; }).join('');
+  ax.innerHTML = ticks.map(t => `<span style="left:${x(t)}">${t > 0 ? '+' : t < 0 ? '−' : ''}${Math.abs(t)}${unit}</span>`).join('');
+}
+rows($('succ'), $('ax1'), -22, 18, [-20, -10, 0, 10], k => { const e = E[k];
+  return [e.pp, e.pp_lo, e.pp_hi, 'var(--mute)', `range ${e.pp_lo.toFixed(0)} to ${e.pp_hi > 0 ? '+' : ''}${e.pp_hi.toFixed(0)}`]; }, ' pts');
+rows($('cost'), $('ax2'), -40, 55, [-30, 0, 30], k => { const c = D.cost[k].tokens;
+  const col = c[2] < 0 ? 'var(--good)' : c[1] > 0 ? 'var(--up)' : 'var(--mute)';
+  return [c[0], c[1], c[2], col, c[2] < 0 ? 'cheaper' : c[1] > 0 ? 'costlier' : 'unclear']; }, '%');
+
+$('tasks').innerHTML = `<b class="n">task</b><b>succeeded</b><b>ran out of steps</b>` + D.tasks.map(t =>
+  `<div class="n">${esc(t.task)}</div>
+   <div class="bar"><i style="width:${t.rate*100}%;background:color-mix(in srgb,var(--good) 45%,var(--bg))"></i><span>${Math.round(t.rate*100)}%</span></div>
+   <div class="bar"><i style="width:${t.maxs*100}%;background:color-mix(in srgb,var(--up) 40%,var(--bg))"></i><span>${Math.round(t.maxs*100)}%</span></div>`).join('');
+
+// mark the 16 design points among all 128 (E=BCD, F=ABC, G=ACD)
+let cells = '';
+for (let i = 0; i < 128; i++) { const b = j => (i >> (6 - j)) & 1 ? 1 : -1; const [A, B, C, Dd, Ee, Ff, G] = [0,1,2,3,4,5,6].map(b);
+  cells += `<i class="${Ee === B*C*Dd && Ff === A*B*C && G === A*C*Dd ? 'on' : ''}"></i>`; }
+$('grid').innerHTML = cells;
+
+const sg = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1);
+$('tech').innerHTML = `<tr><th>term</th><th>success pp [95% CI]</th><th>p</th><th>p Holm</th><th>tokens %</th><th>steps %</th></tr>` +
+  D.effects.map(e => { const c = D.cost[e.term];
+    return `<tr><td>${esc(e.kind === 'main' ? e.term + ' ' + F[e.term][0] : e.aliases)}</td><td>${sg(e.pp)} [${sg(e.pp_lo)}, ${sg(e.pp_hi)}]</td><td>${e.p.toFixed(3)}</td><td>${e.p_holm == null ? 'exploratory' : e.p_holm.toFixed(2)}</td><td>${c ? sg(c.tokens[0]) : ''}</td><td>${c ? sg(c.steps[0]) : ''}</td></tr>`; }).join('');
+}
+</script>
+
+</body></html>
