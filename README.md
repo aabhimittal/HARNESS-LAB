@@ -16,9 +16,9 @@ Which harness component actually earns its keep? See [SPEC.md](SPEC.md).
 
 ## Results (M4 main run)
 
-**Model:** Nemotron-3.5-Lightning via NVIDIA NIM, **not Claude**. **Design:** 2^(7−3) Resolution IV design
+**Model:** Nemotron-3.5-Lightning via NVIDIA NIM, **not Claude**. **Design:** 2<sup>7−3</sup> Resolution IV design
 (E=BCD, F=ABC, G=ACD), 16 configs × 11 hard tasks × 4 seeds = **704 runs**, 0 errors, `max_steps=40`.
-Pre-registration: [docs/prereg.md](docs/prereg.md). Full report: [report/main/index.html](report/main/index.html).
+Pre-registration: [docs/prereg.md](docs/prereg.md). Full analysis: [docs/main-results.md](docs/main-results.md).
 
 **479/704 runs passed (68%). No main effect on success survives the pre-registered Holm correction.**
 The 95% CI half-width is about ±8.6 pp, so the run would have detected effects of roughly 9 pp or more.
