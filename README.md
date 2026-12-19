@@ -10,7 +10,55 @@ Which harness component actually earns its keep? See [SPEC.md](SPEC.md).
 | M1 seven middlewares, each with tests that its toggle changes behavior | done |
 | M2 design matrix generator, alias structure, fold-over, power calculator | done |
 | Experiment runner over configs × tasks × seeds, analysis, effect cards | done; tested on oracle runs and planted-effect synthetic data |
-| M3 pilot, M4 full run, M5 cross-model | not started: needs model credentials and budget |
+| M3 pilot (176 runs, 1 seed) | done: [docs/pilot-summary.md](docs/pilot-summary.md) |
+| M4 main run (704 runs, 4 seeds, pre-registered) | done: [docs/main-results.md](docs/main-results.md) |
+| M5 cross-model (Claude) | not started: needs API credits |
+
+## Results (M4 main run)
+
+**Model:** Nemotron-3.5-Lightning via NVIDIA NIM, **not Claude**. **Design:** 2^(7−3) Resolution IV design
+(E=BCD, F=ABC, G=ACD), 16 configs × 11 hard tasks × 4 seeds = **704 runs**, 0 errors, `max_steps=40`.
+Pre-registration: [docs/prereg.md](docs/prereg.md). Full report: [report/main/index.html](report/main/index.html).
+
+**479/704 runs passed (68%). No main effect on success survives the pre-registered Holm correction.**
+The 95% CI half-width is about ±8.6 pp, so the run would have detected effects of roughly 9 pp or more.
+
+| factor | success effect (pp) [95% CI] | p (Holm) | tokens % [95% CI] | steps % [95% CI] |
+|---|---|---|---|---|
+| A compaction | −7.6 [−16.2, +1.0] | 0.50 | −6 [−13, +2] | −2 [−6, +3] |
+| B tool-output offload | +1.3 [−7.3, +9.9] | 1.0 | **−27 [−32, −21]** | +3 [−1, +8] |
+| C planning file | +5.7 [−2.9, +14.3] | 0.96 | **+22 [+12, +32]** | **+11 [+6, +16]** |
+| D self-verification hook | −1.2 [−9.8, +7.4] | 1.0 | **+36 [+26, +47]** | **+24 [+19, +30]** |
+| E Ralph continuation loop | −2.2 [−10.8, +6.5] | 1.0 | **+25 [+15, +35]** | **+21 [+16, +27]** |
+| F subagents | +4.3 [−4.4, +12.8] | 1.0 | +3 [−5, +11] | 0 [−4, +5] |
+| G skills progressive disclosure | −9.3 [−17.8, −0.6] | 0.25 | **−24 [−30, −18]** | **−13 [−16, −9]** |
+
+The success effects come from a binomial GLM with task fixed effects. The cost effects come from OLS on log1p with
+task fixed effects; they are descriptive and not multiplicity-corrected. Bold marks a 95% CI that excludes zero.
+
+**What it means**
+- **On success, nothing shows up.** For this model on these tasks, none of the seven components moves success by
+  9 pp or more.
+  - G has a nominal p of 0.035, but one hit in seven tests is about what chance gives. It is a lead for a
+    confirmatory test, not a finding.
+  - The two-factor-interaction chains are all within ±3.5 pp. The pilot's +17 pp BD = CE = FG signal did not
+    replicate.
+- **On cost, the components differ clearly.**
+  - **B (offload) is the clean win:** 27% fewer tokens with no sign of hurting success.
+  - **D (self-verify) and E (Ralph loop) are clean losses:** 25–36% more tokens and 21–24% more steps for no
+    success gain.
+  - **G saves tokens and steps** but may cost success.
+  - **A (compaction)** saved 39% of tokens in the pilot, but its saving is not distinguishable from zero here.
+- **The step budget is the binding constraint.** 57% of runs hit 40 steps, and they account for 72% of failures.
+  - Truncation no longer ends any run: 473 continue nudges, down from 53 truncated runs in the pilot.
+  - api-rename passed 2/64, so it measures the step budget, not the harness.
+
+**Caveats**
+- The model is not Claude, so these results say nothing directly about Claude.
+- Effects are measured under a 40-step ceiling.
+- The container restarted six times, and the endpoint ran about 7× slower in the middle passes. Pass rate stayed
+  within .63–.72 per pass, but factor levels are not balanced across passes.
+- Details: [docs/main-results.md](docs/main-results.md#threats-to-validity).
 
 ## Usage
 
